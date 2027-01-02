@@ -74,6 +74,25 @@ export function stableCheckName(value: unknown): string | undefined {
   return simple || pathLike(value) || value.includes("::") ? value : undefined;
 }
 
+/**
+ * A name recorded by either a test gate or a forge row. Forge check names may
+ * contain spaces and punctuation; they remain bounded, single-line names, not
+ * output. Test identifiers keep the stricter {@link stableCheckName} grammar.
+ */
+export function stableActivityName(value: unknown): string | undefined {
+  const check = stableCheckName(value);
+  if (check !== undefined) return check;
+  if (!bounded(value, ROSTER_PATH_MAX_CHARS) || /^[✗✖×]/u.test(value)) return undefined;
+  if (/^(?:[\\/]|[A-Za-z]:[\\/])/.test(value)) return undefined;
+  if (
+    value.includes(": ") ||
+    /\b(?:failed|failure|output|logs?)\b/i.test(value) ||
+    /^\d+\s+tests?\b/i.test(value)
+  )
+    return undefined;
+  return value;
+}
+
 /** Why an activity record is not safe to carry into a result projection. */
 export function activityProblem(value: unknown): string | undefined {
   if (typeof value !== "object" || value === null || Array.isArray(value))
@@ -92,7 +111,7 @@ export function activityProblem(value: unknown): string | undefined {
     if (!Array.isArray(round) || round.length === 0 || round.length > ACTIVITY_NAMES_PER_ROUND_MAX)
       return "outcome activity.failures rows must be non-empty bounded name lists";
     for (const name of round)
-      if (stableCheckName(name) === undefined)
+      if (stableActivityName(name) === undefined)
         return "outcome activity.failures rows must contain stable check names";
   }
   if (activity.incomplete !== undefined && activity.incomplete !== true)

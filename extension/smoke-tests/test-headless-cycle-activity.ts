@@ -86,6 +86,34 @@ function issue(doc: Record<string, unknown>): Record<string, unknown> | undefine
   );
 }
 
+// An activity record that carries only rounds must not hide the outcome's
+// typed gate attribution.
+{
+  const r = await verbRun(["7"], async () => ({
+    summary: "work-lean #7: handed-back (exit 10)",
+    result: fakeRun({
+      code: 10,
+      state: "handed-back",
+      steps: [
+        step("ci", {
+          kind: "red",
+          red: { tiers: ["full"], criteria: [] },
+          activity: { runs: 2, failures: [] },
+        } as never),
+      ],
+    }),
+  }));
+  const entry = issue(r.doc);
+  assert(
+    JSON.stringify(entry?.mostFrequentFailingCheck) === JSON.stringify({ name: "full", count: 1 }),
+    "an empty activity record falls back to the red gate's stable tier",
+  );
+  assert(
+    JSON.stringify(entry?.roundsPerStep) === JSON.stringify({ ci: 2 }),
+    "the activity record still supplies the CI round count",
+  );
+}
+
 // A red without a tier/criterion attribution still has a stable gate name;
 // direct-gate test names are names too, never their output.
 {

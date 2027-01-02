@@ -11,6 +11,7 @@
 import {
   type StepActivity,
   buildActivity,
+  stableActivityName,
   stableCheckName,
   stableGateName,
 } from "../lean/activity.ts";
@@ -54,7 +55,7 @@ function addVisit(counts: Map<string, number>, values: readonly unknown[]): void
 function addRound(counts: Map<string, number>, values: readonly unknown[], fallback: string): void {
   const seen = new Set<string>();
   for (const value of values) {
-    const name = stableCheckName(value);
+    const name = stableActivityName(value);
     if (name === undefined || seen.has(name)) continue;
     seen.add(name);
     counts.set(name, (counts.get(name) ?? 0) + 1);
@@ -162,8 +163,10 @@ export function cycleActivity(steps: readonly Step[]): CycleActivity {
     if (outcome === undefined) continue;
     if (activity !== undefined) {
       incomplete ||= addActivity(step, activity, failures);
-      continue;
+      if (activity.failures.length > 0) continue;
     }
+    // An activity record can exist only for its round count. If it has no
+    // failure observations, still read the outcome's typed legacy attribution.
     addRed(step, outcome, failures);
     const direct = directRead(outcome);
     incomplete ||= direct.incomplete;

@@ -2,9 +2,16 @@
 /** Name-only activity records and the direct gate's red-observation fold. */
 import { strict as assert } from "node:assert";
 import { observeActivity } from "../src/lean-direct-step.ts";
-import { activityProblem, buildActivity, stableCheckName } from "../src/lean/activity.ts";
+import {
+  activityProblem,
+  buildActivity,
+  stableActivityName,
+  stableCheckName,
+} from "../src/lean/activity.ts";
 
 assert.equal(stableCheckName("tests.test_a::test_p[a b]"), "tests.test_a::test_p[a b]");
+assert.equal(stableActivityName("build (linux)"), "build (linux)");
+assert.equal(stableActivityName("private failure output"), undefined);
 assert.equal(
   stableCheckName("tests/example.test.ts: parameterised case"),
   "tests/example.test.ts: parameterised case",
@@ -20,6 +27,10 @@ for (const prose of [
 
 const valid = { runs: 2, failures: [["tests/example.test.ts"]] };
 assert.deepEqual(buildActivity(valid), valid);
+assert.deepEqual(buildActivity({ runs: 2, failures: [["build (linux)"]] }), {
+  runs: 2,
+  failures: [["build (linux)"]],
+});
 assert.equal(activityProblem(valid), undefined);
 assert.equal(buildActivity({ runs: 1, failures: [["private failure output"]] }), undefined);
 assert.equal(buildActivity({ runs: 0, failures: [] }), undefined);

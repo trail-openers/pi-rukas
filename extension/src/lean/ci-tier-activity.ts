@@ -1,7 +1,7 @@
 /**
  * Record stable check names from CI rows without retaining forge prose.
  */
-import { type StepActivity, stableCheckName } from "./activity.ts";
+import { type StepActivity, stableActivityName } from "./activity.ts";
 
 export interface CiActivityRow {
   name?: unknown;
@@ -24,7 +24,7 @@ export function createFailureObserver(
     for (const row of rows) {
       const rowGrade = grade(row);
       if (rowGrade !== "red" && rowGrade !== "not-passing") continue;
-      const name = stableCheckName(row.name);
+      const name = stableActivityName(row.name);
       if (name !== undefined && !names.includes(name)) names.push(name);
     }
     if (names.length === 0) return;
