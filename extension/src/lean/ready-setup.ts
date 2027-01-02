@@ -62,16 +62,20 @@ export async function readySetup(
     });
     if (verifyCmd?.trim()) config = { ...config, verify: { ...config.verify, full: verifyCmd } };
   }
-  if (config.verify.test === undefined) {
-    const admitted = admitUnprepared(run, config);
-    if (admitted === true) return { config, notConfigured: true };
-    return { rule: setupRule(`${NO_TEST_RUNNER_RULE}${admitted}`) };
-  }
   // A direct run with landing off ends at review and never reaches CI. Attempts
-  // always go to CI, and an unprepared draft was admitted above because it cannot land.
+  // always go to CI, including an unprepared draft that would otherwise be admitted below.
   const missingFullTier =
     (config.lean?.direct === "attempts" || leanDirectLandEnabled()) &&
     (config.verify.full?.trim() ?? "") === "";
+  if (config.verify.test === undefined) {
+    const admitted = admitUnprepared(run, config);
+    if (admitted === true) {
+      if (config.lean?.direct === "attempts" && missingFullTier)
+        return { rule: setupRule(NO_FULL_TIER_RULE) };
+      return { config, notConfigured: true };
+    }
+    return { rule: setupRule(`${NO_TEST_RUNNER_RULE}${admitted}`) };
+  }
   if (skipRosterRule) return missingFullTier ? { rule: setupRule(NO_FULL_TIER_RULE) } : { config };
   const roster = rosterStartProblem(config.verify);
   if (roster !== undefined) return { rule: setupRule(roster) };

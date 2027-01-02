@@ -19,7 +19,7 @@ import { DERIVE_DEFAULT_BUDGET } from "./derive-budget.ts";
 import { protectedPathProblem } from "./protected-globs.ts";
 import { SPEC_INTAKE_VALUES, type SpecIntake } from "./spec-intake-switch.ts";
 import { tierMinutesProblem } from "./tier-minutes.ts";
-import { firstLine } from "./verify-cmd.ts";
+import { verifyCmdAtHead } from "./verify-cmd.ts";
 
 export interface Budget {
   turns: number;
@@ -439,10 +439,7 @@ async function committedConfig(
   const raw = await gitShow(exec, repoRoot, `${baseSha}:.pi/work.json`);
   if (raw === undefined) {
     // No config: fall back to the committed .pi/verify-cmd for the full tier.
-    const verifyCmd = useVerifyCmd
-      ? await gitShow(exec, repoRoot, `${baseSha}:.pi/verify-cmd`)
-      : undefined;
-    const full = verifyCmd === undefined ? undefined : firstLine(verifyCmd);
+    const full = useVerifyCmd ? await verifyCmdAtHead(exec, repoRoot, baseSha) : undefined;
     return defaultConfig(full);
   }
   let obj: unknown;
@@ -496,5 +493,5 @@ export const loadWorkConfig: typeof committedConfig = async (
   useVerifyCmd = true,
 ) =>
   withCallerVerify(await committedConfig(exec, repoRoot, baseSha, useVerifyCmd), async () =>
-    firstLine((await gitShow(exec, repoRoot, `${baseSha}:.pi/verify-cmd`)) ?? ""),
+    verifyCmdAtHead(exec, repoRoot, baseSha),
   );

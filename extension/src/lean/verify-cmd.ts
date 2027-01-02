@@ -2,10 +2,11 @@
  * Read the committed `.pi/verify-cmd` used as the full-tier fallback.
  *
  * The config loader and every step that needs the fallback share this reader. A
- * missing path (including a tree or gitlink) is an ordinary absence; a git or
- * read failure is infrastructure, never an empty tier.
+ * missing path (including a tree, gitlink or symlink) is an ordinary absence;
+ * a git or read failure is infrastructure, never an empty tier.
  */
 import { NO_HOOKS } from "./specify-reset.ts";
+import { parseTreeLine } from "./verify-tree.ts";
 import { type VerifyExec, VerifyInfraError } from "./verify-types.ts";
 
 const GIT_SHOW_MAX_BUFFER = 1024 * 1024;
@@ -50,22 +51,28 @@ export async function verifyCmdAtHead(
     throw new VerifyInfraError("could not read .pi/verify-cmd: git returned no answer");
   if ((headType.stdout ?? "").trim() !== "commit")
     throw new VerifyInfraError(`could not read .pi/verify-cmd: ${head} is not a commit`);
-  const ref = `${head}:.pi/verify-cmd`;
-  const type = await exec("git", {
-    argv: [...NO_HOOKS, "cat-file", "-t", ref],
+  const listing = await exec("git", {
+    argv: [...NO_HOOKS, "ls-tree", head, "--", ".pi/verify-cmd"],
     cwd: wt,
     timeout: 30_000,
     maxBuffer: GIT_SHOW_MAX_BUFFER,
   }).catch((err: unknown) => {
-    if (absentVerifyCmd(err)) return null;
     throw toVerifyCmdInfra(err);
   });
-  // Only a blob is a command file. `git show` also succeeds for trees and
-  // gitlinks, whose listings or commit ids must never become a shell command.
-  if (type === null) return undefined;
-  if (type === undefined)
+  if (listing === undefined || listing.stdout === undefined)
     throw new VerifyInfraError("could not read .pi/verify-cmd: git returned no answer");
-  if ((type.stdout ?? "").trim() !== "blob") return undefined;
+  const entry = listing.stdout.trim();
+  if (entry === "") return undefined;
+  const parsed = parseTreeLine(entry, ".pi/verify-cmd");
+  if (parsed.kind === "unreadable")
+    throw new VerifyInfraError(
+      "could not read .pi/verify-cmd: git returned an unreadable tree entry",
+    );
+  // The mode matters as well as the object type: git reports a symlink as a
+  // blob, but its link target is not a command file. Trees, gitlinks and other
+  // non-regular entries are absent for this fallback, never shell input.
+  if (parsed.kind !== "file") return undefined;
+  const ref = `${head}:.pi/verify-cmd`;
   const ran = await exec("git", {
     argv: [...NO_HOOKS, "show", ref],
     cwd: wt,

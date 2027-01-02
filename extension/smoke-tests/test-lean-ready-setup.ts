@@ -43,6 +43,7 @@ async function drive(
   intake = "derive",
   env: Record<string, string | undefined> = { PI_ENSEMBLE_LEAN_DIRECT_LAND: undefined },
   extraFiles: Record<string, string> = {},
+  seed: { unprepared?: "draft" } = {},
 ) {
   const { dir, cleanup } = tempGitRepo(tag);
   const base = worktreeCommit(dir, {
@@ -82,7 +83,7 @@ async function drive(
         repoRoot: dir,
         issue: 2511,
         handlers,
-        seed: { version: "t", baseSha: base },
+        seed: { version: "t", baseSha: base, ...seed },
       });
     });
     if (result === undefined) throw new Error("no run");
@@ -173,6 +174,27 @@ for (const [tag, config, names] of [
       calls.fetches === 0 &&
       calls.children === 0,
     `attempts missing full tier is refused before the issue or a child (${JSON.stringify(doc.failure)}, ${JSON.stringify(calls)})`,
+  );
+}
+
+// ── An unprepared attempts run still cannot bypass the CI tier check.
+{
+  const { result, doc, calls } = await drive(
+    "setup-attempts-unprepared-no-full",
+    JSON.stringify({ version: 1, lean: { direct: "attempts" } }),
+    async () => "no contract",
+    "require",
+    { PI_ENSEMBLE_LEAN_DIRECT_LAND: undefined },
+    {},
+    { unprepared: "draft" },
+  );
+  assert(
+    result.state === "handed-back" &&
+      doc.failure?.kind === "setup" &&
+      (doc.failure?.message ?? "").includes("no full verify tier") &&
+      calls.fetches === 0 &&
+      calls.children === 0,
+    `unprepared attempts missing full tier is refused before the issue or a child (${JSON.stringify(doc.failure)}, ${JSON.stringify(calls)})`,
   );
 }
 

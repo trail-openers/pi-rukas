@@ -72,10 +72,13 @@ function fillCallerVerify(
   caller: CallerVerify,
 ): { config: WorkConfig; ignored: string[] } {
   const committed = config.verify;
-  const full = committed.full ?? verifyCmd;
+  // The fallback answers caller precedence only; it is never copied into
+  // `verify.full` here. A step that suppressed the base fallback therefore
+  // leaves `full` unset for its own read at the verified head.
+  const statedFull = committed.full ?? verifyCmd;
   const located = committed.testDir !== undefined || committed.testDirs !== undefined;
   const stated: Record<CallerField, boolean> = {
-    full: full !== undefined,
+    full: statedFull !== undefined,
     test: committed.test !== undefined,
     roster:
       committed.roster !== undefined ||
