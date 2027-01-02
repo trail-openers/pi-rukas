@@ -30,6 +30,7 @@ import {
   denylistUnreadableRefusal,
   genericCategoryLabel,
   refusalFor,
+  refusalTargetName,
   sanitizeRefusalContext,
 } from "./public-hygiene-refusals.ts";
 import type { RepoTarget, VisibilityState } from "./public-hygiene-visibility.ts";
@@ -44,6 +45,12 @@ export function publicTextDiagnostic(
   const safeContext = sanitizeRefusalContext(context, deny);
   const hit = publicTextProblem(text, deny, true);
   if (!hit) return undefined;
+  const targetName =
+    safeContext.target === undefined && safeContext.targetWithheld !== true
+      ? undefined
+      : deny.state === "unreadable"
+        ? "target name withheld because the private denylist could not be read"
+        : refusalTargetName(safeContext);
   return {
     visibility: safeContext.visibility,
     surface: label,
@@ -53,9 +60,7 @@ export function publicTextDiagnostic(
         : hit.kind === "generic"
           ? genericCategoryLabel(hit.category)
           : "unreadable private denylist",
-    ...(safeContext.target === undefined || typeof safeContext.target === "string"
-      ? {}
-      : { target: safeContext.target }),
+    ...(targetName === undefined ? {} : { targetName }),
   };
 }
 

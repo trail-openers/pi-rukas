@@ -1,6 +1,6 @@
 /** Target resolution and visibility adaptation for the interactive hygiene guard. */
 import { boundedTarget } from "./public-hygiene-bounds.ts";
-import type { RefusalContext } from "./public-hygiene-refusals.ts";
+import { type RefusalContext, SAFE_TARGET_RESOLUTION } from "./public-hygiene-refusals.ts";
 import { type Target, isRepoTarget } from "./public-hygiene-target.ts";
 import {
   type VisibilityDecision,
@@ -79,7 +79,7 @@ export function refusalContextForInspectTarget(
       ? { target: refusalTarget }
       : {}),
     ...(refusalTarget !== undefined && !isRepoTarget(refusalTarget)
-      ? { resolution: refusalTarget.reason }
+      ? { resolution: SAFE_TARGET_RESOLUTION }
       : {}),
   };
 }

@@ -42,7 +42,8 @@ export interface PublicHygieneDiagnostic {
   visibility: "confirmed-public" | "could-not-check";
   surface: string;
   match: string;
-  target?: { host?: string; owner: string; repo: string };
+  /** The same sanitized target name rendered by the shared refusal builder. */
+  targetName?: string;
 }
 
 export class PublicHygieneError extends Error {

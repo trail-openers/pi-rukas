@@ -109,6 +109,10 @@ for (const [entry, term] of ROWS)
   assert(trace.includes("surface=issue comment"), "the lean trace names the publish surface");
   assert(trace.includes("private denylist line"), "the lean trace names the match category");
   assert(trace.includes("visibility=could-not-check"), "the lean trace names the visibility state");
+  assert(
+    trace.includes("Refused: this publish could not be checked"),
+    "the lean trace carries the shared refusal wording",
+  );
   assert(trace.includes("acme/open"), "the lean trace names the resolved target");
   assert(!trace.includes("falcon"), "the lean trace does not print the matched term");
 }

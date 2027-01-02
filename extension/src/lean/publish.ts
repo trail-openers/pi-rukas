@@ -35,6 +35,7 @@ import { existsSync } from "node:fs";
 import type { NormalizedPullRequest } from "../forge-types.ts";
 import { specBlockProblem } from "../issue-spec-block.ts";
 import { type CommandRecord, certification, directGreenAt } from "../lean-certified-head.ts";
+import { publicTextWithheldTrace } from "../lean-derive-publish.ts";
 import { readyFromLog, readyLines } from "../lean-direct-attempts-ready.ts";
 import { runTakenBack } from "../lean-direct-taken-back.ts";
 import { ticketReviewForPublish } from "../lean-ticket-review.ts";
@@ -43,6 +44,7 @@ import { PublicHygieneError } from "../public-hygiene-config.ts";
 import { ledgerPathFor } from "../review-ledger-path.ts";
 import { readLedgerAt } from "../review-ledger-read.ts";
 import { incompleteHeadSha } from "../review-ledger-round.ts";
+import { trace } from "../trace.ts";
 import { netRefProblem } from "../work-driver-net-git.ts";
 import type { HandlerCtx } from "./engine.ts";
 import { ownPr } from "./own-pr.ts";
@@ -241,6 +243,7 @@ async function openPr(
     // The public-text check throws before anything is sent, so a second create opens no second PR.
     const opened = await create(text.own).catch((err: unknown) => {
       if (!(err instanceof PublicHygieneError)) throw err;
+      trace(`lean: public text withheld: ${publicTextWithheldTrace(err, text.own)}`);
       return create(text.withheld);
     });
     if ("found" in opened) return reusedDraftState(f, opened.found, draft);
@@ -364,7 +367,10 @@ export async function publishOutcome(ctx: HandlerCtx, deps: PublishDeps): Promis
         try {
           return await f.checkPublicText("pull request body", text);
         } catch (err) {
-          if (err instanceof PublicHygieneError) return undefined;
+          if (err instanceof PublicHygieneError) {
+            trace(`lean: public text withheld: ${publicTextWithheldTrace(err, text)}`);
+            return undefined;
+          }
           throw err;
         }
       };

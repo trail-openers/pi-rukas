@@ -36,7 +36,7 @@
 
 import { hygieneGuardDisabled } from "./public-hygiene-config.ts";
 import { normaliseDriverPublishPaths } from "./public-hygiene-normalise.ts";
-import type { RefusalContext } from "./public-hygiene-refusals.ts";
+import { type RefusalContext, SAFE_TARGET_RESOLUTION } from "./public-hygiene-refusals.ts";
 import { type Target, isRepoTarget, resolveCommandTarget } from "./public-hygiene-target.ts";
 import { publicTextDiagnostic, publicTextRefusal } from "./public-hygiene-text.ts";
 import {
@@ -213,7 +213,7 @@ export async function driverPublicTextCheck(
       ? { target: refusalTarget }
       : {}),
     ...(refusalTarget !== undefined && !isRepoTarget(refusalTarget)
-      ? { resolution: refusalTarget.reason }
+      ? { resolution: SAFE_TARGET_RESOLUTION }
       : {}),
   };
   const refusal = publicTextRefusal(label, normalised.text, undefined, context);

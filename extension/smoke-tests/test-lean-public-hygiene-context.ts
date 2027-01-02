@@ -44,6 +44,10 @@ try {
     trace.includes("visibility=could-not-check"),
     "the comment trace names unknown visibility",
   );
+  assert(
+    trace.includes("Refused: this publish could not be checked"),
+    "the comment trace carries the shared refusal wording",
+  );
   assert(trace.includes("acme/widgets"), "the comment trace names the resolved target");
   assert(!trace.includes("falcon"), "the comment trace does not print the matched term");
 } finally {

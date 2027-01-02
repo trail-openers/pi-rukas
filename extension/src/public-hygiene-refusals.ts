@@ -23,7 +23,7 @@
  *   half ("the file is gone", "it is outside the tree", "git timed out").
  */
 
-import { publicDenylistPath, publicTextProblem } from "./public-denylist.ts";
+import { genericCategoryOf, publicDenylistPath, publicTextProblem } from "./public-denylist.ts";
 import type { DenylistRead, GenericCategory } from "./public-denylist.ts";
 import { pushRemedy } from "./public-hygiene-push-source.ts";
 import type { ScanProblem } from "./public-hygiene-types.ts";
@@ -54,6 +54,9 @@ export interface RefusalContext {
 /** The fail-closed context used by callers that have no target information. */
 export const UNKNOWN_REFUSAL_CONTEXT: RefusalContext = { visibility: "could-not-check" };
 
+/** Resolver details are not safe to interpolate into a transcript. */
+export const SAFE_TARGET_RESOLUTION = "target resolution failed; repository name withheld";
+
 /** Standalone constructors retain their original wording when no state is supplied. */
 const LEGACY_REFUSAL_CONTEXT: RefusalContext = { visibility: "confirmed-public" };
 
@@ -67,7 +70,7 @@ export function refusalTargetName(context: RefusalContext): string {
   if (target === undefined) {
     return context.resolution === undefined
       ? "unresolved; the forge host could not be determined"
-      : `unresolved (${context.resolution})`;
+      : `unresolved (${SAFE_TARGET_RESOLUTION})`;
   }
   const slug = `${target.owner}/${target.repo}`.replace(/[\r\n\t]/g, " ");
   const host = (target.host ?? "unknown host").replace(/[\r\n\t]/g, " ");
@@ -107,26 +110,43 @@ function contextLines(context: RefusalContext): string[] {
     : [`Target: ${refusalTargetName(context)}.`];
 }
 
+/** Judge a name even when the operator's denylist itself cannot be read. */
+function privateName(text: string, deny: DenylistRead): boolean {
+  if (deny.state === "unreadable") return genericCategoryOf(text) !== undefined;
+  return publicTextProblem(text, deny, true) !== undefined;
+}
+
 /** Withhold a target name if naming it would disclose the matched private text. */
 export function sanitizeRefusalContext(
   context: RefusalContext,
   deny: DenylistRead,
 ): RefusalContext {
-  if (context.resolution !== undefined) {
-    const resolutionHit = publicTextProblem(context.resolution, deny, true);
-    if (resolutionHit !== undefined && resolutionHit.kind !== "unreadable") {
-      return { ...context, resolution: "target resolution failed; name withheld" };
-    }
+  if (context.resolution !== undefined && privateName(context.resolution, deny)) {
+    return { ...context, resolution: SAFE_TARGET_RESOLUTION };
   }
   const target = context.target;
   if (target === undefined || context.targetWithheld === true) return context;
-  const targetText =
-    typeof target === "string" ? target : `${target.host ?? ""} ${target.owner}/${target.repo}`;
-  const hit = publicTextProblem(targetText, deny, true);
-  // An unreadable denylist is a different refusal arm: there is no matched
-  // term to disclose here, so retain the resolved host for the operator.
-  if (hit === undefined || hit.kind === "unreadable") return context;
-  return { ...context, target: undefined, targetWithheld: true };
+  const names =
+    typeof target === "string"
+      ? [target, ...target.split(/\s+/).flatMap((part) => part.split("/"))]
+      : [
+          target.host ?? "",
+          target.owner,
+          target.repo,
+          ...(target.host ?? "").split("."),
+          ...target.owner.split("/"),
+          ...target.repo.split("/"),
+          `${target.host ?? ""}/${target.owner}/${target.repo}`,
+          `${target.owner}/${target.repo}`,
+          `${target.owner}/${target.repo} on ${target.host ?? "unknown host"}`,
+        ];
+  // Judge the exact host/owner/repo spelling as well as the refusal spelling:
+  // an anchored denylist entry can name one path segment without matching the
+  // space-separated form used by an older sanitizer.
+  if (names.some((name) => privateName(name, deny))) {
+    return { ...context, target: undefined, targetWithheld: true };
+  }
+  return context;
 }
 
 /** The shared prefix for refusal arms that own a different header. */
@@ -315,14 +335,16 @@ export function refusalFor(
   if (problem?.selfRefusal === true) {
     if (context === undefined || context.visibility === "confirmed-public") return problem.reason;
     const prefix = refusalPrefix(refusalContext);
-    // Range overflow owns a whole refusal, including the old generic header.
-    // Replace that header rather than printing two refusals; other self-owned
-    // sentences keep their own subject and remedy behind the shared context.
-    if (problem.reason === UNCHECKED_PUBLISH_HEADER) return prefix;
+    // Keep the caller's reason, replacing only a legacy generic header when
+    // there is one. Self-owned listing refusals name the git read, so add the
+    // publish surface explicitly instead of dropping it with the old header.
     const oldHeader = `${UNCHECKED_PUBLISH_HEADER}\n`;
-    return problem.reason.startsWith(oldHeader)
-      ? `${prefix}\n${problem.reason.slice(oldHeader.length)}`
-      : `${prefix}\n${problem.reason}`;
+    const body = problem.reason.startsWith(oldHeader)
+      ? problem.reason.slice(oldHeader.length)
+      : problem.reason;
+    return [prefix, `Publish surface: ${problem.location}.`, body]
+      .filter((line) => line !== "")
+      .join("\n");
   }
   if (problem) return unreadableRefusal(problem.location, problem.reason, pushVerb, refusalContext);
   if (hit) return denylistRefusal(hit, refusalContext);

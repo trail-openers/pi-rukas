@@ -38,8 +38,8 @@
  * and pinning it for the life of the process meant one transient network blip at
  * the start of a long session silenced the visibility gate for every later
  * publish to that repository — the exact fail-open the module's own headline
- * rule forbids. A failed lookup is traced (slug plus error name only) and left
- * out of the table, so the next publish asks again.
+ * rule forbids. A failed lookup is traced (error name only; repository text is
+ * withheld) and left out of the table, so the next publish asks again.
  *
  * The host is part of the key because a slug says nothing on its own: two
  * forges can host `acme/widget` and disagree about its visibility, and a cached
@@ -113,7 +113,7 @@ export function withTargetMetadata(
   return target;
 }
 
-/** `owner/repo`, for the cache key and the one trace line this module writes. */
+/** `owner/repo`, for the cache key and internal per-target trace deduplication. */
 export function targetSlug(t: RepoTarget): string {
   return `${t.owner}/${t.repo}`;
 }
@@ -210,10 +210,10 @@ function tracedTable(): Set<string> {
 }
 
 /** Trace `line` the first time this process sees it, and only then. */
-function traceOnce(line: string): void {
+function traceOnce(line: string, key = line): void {
   const seen = tracedTable();
-  if (seen.has(line)) return;
-  seen.add(line);
+  if (seen.has(key)) return;
+  seen.add(key);
   trace(line);
 }
 
@@ -327,7 +327,7 @@ export async function visibilityForTarget(
       (target.hostSource === "origin" &&
         (target.source === "flag" || target.source === "endpoint")));
   if (hostNotNamedByCommand) {
-    traceOnce(`public-hygiene: ${slug} has no command-named host — checking`);
+    traceOnce("public-hygiene: repository target has no command-named host — checking", slug);
     return decision(effectiveTarget, false, "could-not-check");
   }
   // Asked before the cache and before the transport: a slug the host does not
@@ -335,7 +335,8 @@ export async function visibilityForTarget(
   // be served a cached `true` — the answer is refused on its shape alone.
   if (!namesHostedRepo(target, host)) {
     traceOnce(
-      `public-hygiene: ${slug} is not a repository ${host ?? GITHUB_HOST} serves — checking`,
+      "public-hygiene: repository target is not a repository the host serves — checking",
+      slug,
     );
     return decision(effectiveTarget, false, "could-not-check");
   }
@@ -350,7 +351,7 @@ export async function visibilityForTarget(
     // an unverified claim rather than a conservative one. Said once per slug —
     // the answer is derived from the host every time and never stored, so the
     // trace is the only thing a repeated call would duplicate.
-    traceOnce(`public-hygiene: ${slug} is on ${host}, not github.com — checking`);
+    traceOnce("public-hygiene: repository target is on a non-GitHub host — checking", slug);
     return decision(effectiveTarget, false, "could-not-check");
   }
   const key = cacheKey(host, slug);
@@ -387,7 +388,7 @@ export async function visibilityForTarget(
       .catch((err: unknown) => {
         // The reason is a category, never repository text beyond the slug.
         traceWarn(
-          `public-hygiene: visibility lookup failed for ${slug} (${errName(err)}) — visibility could not be checked; checking`,
+          `public-hygiene: visibility lookup failed for repository target (${errName(err)}) — visibility could not be checked; checking`,
         );
         return LOOKUP_FAILED;
       }),

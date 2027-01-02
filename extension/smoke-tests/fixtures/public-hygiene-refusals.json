@@ -88,7 +88,7 @@
       "state": "could-not-check",
       "surface": "push",
       "reason": "Refused: this publish could not be checked, and an unchecked publish is not a clean one.\nthe outgoing range could not be read",
-      "expected": "Refused: this publish could not be checked because the target's visibility could not be checked.\nTarget: other/proj on gitlab.example (repository from the -R/--repo flag; host taken from the clone's origin).\nthe outgoing range could not be read"
+      "expected": "Refused: this publish could not be checked because the target's visibility could not be checked.\nTarget: other/proj on gitlab.example (repository from the -R/--repo flag; host taken from the clone's origin).\nPublish surface: push.\nthe outgoing range could not be read"
     }
   ]
 }

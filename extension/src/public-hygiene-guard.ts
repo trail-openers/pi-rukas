@@ -133,12 +133,7 @@ import type { Target } from "./public-hygiene-target.ts";
 import { publicTextRefusal } from "./public-hygiene-text.ts";
 import type { PublishText, ScanProblem } from "./public-hygiene-types.ts";
 import { type Decision, traceVerdict } from "./public-hygiene-verdict.ts";
-import {
-  GITHUB_HOST,
-  type VisibilityFn,
-  ghVisibilityStrict,
-  targetSlug,
-} from "./public-hygiene-visibility.ts";
+import { type VisibilityFn, ghVisibilityStrict } from "./public-hygiene-visibility.ts";
 import { trace } from "./trace.ts";
 import type { ExecFn } from "./worktree.ts";
 
@@ -344,9 +339,9 @@ export async function inspectCommand(
   opts: InspectOpts = {},
 ): Promise<Decision | undefined> {
   const deny = readDenylist();
-  const earlyContext = async (lookup = true): Promise<RefusalContext> => {
+  const earlyContext = async (): Promise<RefusalContext> => {
     const target = await resolveInspectTarget(command, cwd, exec, opts);
-    const answer = lookup ? await visibilityForInspectTarget(target, opts) : undefined;
+    const answer = await visibilityForInspectTarget(target, opts);
     return sanitizeRefusalContext(refusalContextForInspectTarget(target, answer), deny);
   };
   // A configured denylist nobody could read is not a denylist: refuse rather
@@ -367,21 +362,11 @@ export async function inspectCommand(
   // It is asked of the RAW text on purpose: that is the only view a scan that
   // saw nothing can be contradicted by.
   if (!scan.publishes && !push && looksLikePublish(command)) {
-    const context = await earlyContext(false);
-    const target = context.target;
-    const hostedGithub =
-      target !== undefined &&
-      typeof target !== "string" &&
-      target.host === GITHUB_HOST &&
-      target.owner !== "" &&
-      target.repo !== "" &&
-      !target.owner.includes("/") &&
-      !target.repo.includes("/");
+    const context = await earlyContext();
     return {
-      // The unseen-publish arm did not used to ask visibility. Keep that
-      // lookup-free behavior on an ordinary GitHub target; other targets get
-      // the explicit could-not-check context without a new lookup either.
-      reason: unseenPublishReason(hostedGithub ? "" : refusalPrefix(context)),
+      // Only a confirmed-public lookup may retain the legacy unseen wording;
+      // a host name alone is not a visibility answer.
+      reason: unseenPublishReason(refusalPrefix(context)),
       verdict: { kind: "unreadable", location: "publish", length: 0 },
     };
   }
@@ -400,9 +385,7 @@ export async function inspectCommand(
   const target = await resolveInspectTarget(command, cwd, exec, opts);
   const answer = await visibilityForInspectTarget(target, opts);
   if (answer?.isPrivate === true && target !== undefined) {
-    trace(
-      `public-hygiene: ${targetSlug(answer.target)} is a private repository — publish checks skipped`,
-    );
+    trace("public-hygiene: repository target is private — publish checks skipped");
     return undefined;
   }
   const refusalContext = sanitizeRefusalContext(

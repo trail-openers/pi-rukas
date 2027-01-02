@@ -1160,12 +1160,14 @@ names, so a URL-shaped remote does not put the push outside the scan.
 covers `gh` and `git` command text. The in-process adapters (`forge.ts`, `forge-tehas.ts` through
 `work-driver-commit-hygiene.ts`, `public-hygiene-driver.ts` and `public-hygiene-text.ts`) cover
 driver-authored issue, pull/merge request, comment and merge text. Lean reaches that adapter path through
-`lean-derive-publish.ts` and `lean-report.ts`/`lean/io.ts` (`deliverComment` to `forge.issueComment`);
-its user-visible wording stays WITHHELD, while host, match category and visibility state go to the
-`PI_ENSEMBLE_DEBUG` trace. Bare `glab` command publishes are not reachable from the gh-only `tool_call`
-scanner; the in-process GitLab adapter is covered. Classic-only entry points (`lens-review-residuals.ts`
-and the classic `commitMessageForPublish` path in `work-driver-commit-hygiene.ts`) are not lean paths and
-are noted here for their deletion ticket.
+`lean-derive-publish.ts` (issue comments), `lean/publish.ts` (the pull request body check), and
+`lean-report.ts`/`lean/io.ts` (`deliverComment` to `forge.issueComment`); its user-visible wording stays
+WITHHELD, while the shared refusal wording, host, match category, visibility state and sanitized target go
+to the `PI_ENSEMBLE_DEBUG` trace. Bare `glab -R` command publishes are not reachable from the gh-only
+`tool_call` scanner, so that spelling is disclosed here rather than given a tool-call refusal; the
+in-process GitLab adapter is covered. Classic-only entry points (`lens-review-residuals.ts` and the classic
+`commitMessageForPublish` path in `work-driver-commit-hygiene.ts`) are not lean paths and are noted here for
+their deletion ticket.
 
 **Driver-composed paths are folded before they are checked, and what it judged is what it posted.**
 A handoff comment, a PR body or a residual-findings disclosure quotes transcript, worktree and

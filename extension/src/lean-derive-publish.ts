@@ -38,11 +38,8 @@ function ruleOf(text: string): string {
 export function publicTextWithheldTrace(err: unknown, text = ""): string {
   if (err instanceof PublicHygieneError && err.diagnostic !== undefined) {
     const d = err.diagnostic;
-    const target =
-      d.target === undefined
-        ? "unknown"
-        : `${d.target.host ?? "unknown"}/${d.target.owner}/${d.target.repo}`;
-    return `${d.match}; surface=${d.surface}; visibility=${d.visibility}; target=${target}`;
+    const target = d.targetName ?? "unknown";
+    return `${d.match}; surface=${d.surface}; visibility=${d.visibility}; target=${target}; refusal=${err.message}`;
   }
   return err instanceof PublicHygieneError ? ruleOf(text) : "the check could not run";
 }
