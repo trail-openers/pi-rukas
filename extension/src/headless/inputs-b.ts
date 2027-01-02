@@ -329,6 +329,9 @@ export const HEADLESS_INPUTS_B: readonly HostInput[] = [
   // The driver's review-loop wall clock: what the fixer dispatch is bound by
   // and what the widget and `/work-status` print (#1429).
   ms("REVIEW_WALL_CLOCK_MS", 5_400_000),
+  // Reviewer ref-moving git is refused by default. `0` disables only this
+  // half; the path write fence remains armed. Reader: reviewerGitGuardEnabled.
+  flag("REVIEWER_GIT_GUARD", true),
   // #1975 — the reviewer tree: every reviewer child runs in a throwaway
   // detached worktree at the reviewed head. `0` is the operator's opt-out and
   // puts the child back in the reviewed tree itself.

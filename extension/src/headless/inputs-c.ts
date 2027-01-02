@@ -13,9 +13,6 @@ import { type HostInput, flag, str } from "./entry.ts";
 
 /** The #2352 reviewer-containment rows, in the list's order. */
 export const HEADLESS_INPUTS_C: readonly HostInput[] = [
-  // Reviewer ref-moving git is refused by default. `0` disables only this
-  // half; the path write fence remains armed. Reader: reviewerGitGuardEnabled.
-  flag("REVIEWER_GIT_GUARD", true),
   // #2352 R12 — a read-only child's bash runs with a `HOME` and the four XDG roots
   // of its own, under the per-spawn dir the spawn already makes, so a probe that
   // writes through `$HOME`/`$XDG_STATE_HOME` lands in scratch instead of the
