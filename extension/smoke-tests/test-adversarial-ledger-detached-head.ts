@@ -10,10 +10,12 @@ import { readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import { adversarialPatchHeadEnabled } from "../src/adversarial-ledger-patch-head.ts";
 import { HEADLESS_INPUTS } from "../src/headless/inputs.ts";
+import { committedPatchIdentity } from "../src/review-patch-identity.ts";
 import {
   BRANCH,
   commitOnBranch,
   detachedWorktree,
+  forgeExec,
   honestBinding,
   setupRepo,
   sh,
@@ -200,6 +202,96 @@ try {
       assert(
         block === true && reason.includes("head-not-current"),
         "non-tip named head: guard quotes head-not-current",
+      );
+    } finally {
+      rmSync(path.dirname(repo.dir), { recursive: true, force: true });
+    }
+  }
+
+  // A stale ref on another remote is not the branch tip the guard fetches.
+  // Even a patch-changed comparison must not turn it into a passing row.
+  {
+    const f = fixture("same-tree");
+    try {
+      sh(f.repo.dir, "checkout", "-q", "-b", "stale", f.repo.mergeBase);
+      const stale = commitOnBranch(f.repo.dir, "stale.txt", "stale\n", "stale head");
+      sh(f.repo.dir, "checkout", "-q", BRANCH);
+      sh(f.repo.dir, "update-ref", "refs/remotes/upstream/feature/x", stale);
+      const head = "upstream/feature/x";
+      const binding = await honestBinding(f.detached, f.repo.mergeBase, head);
+      const { row, block, reason } = await withEnv(
+        { PI_ENSEMBLE_ADVERSARIAL_PATCH_HEAD: undefined },
+        () =>
+          toolArm(f.detached, {
+            base: f.repo.mergeBase,
+            head,
+            binding: binding as never,
+            resolveBranch: true,
+          }),
+      );
+      assert(
+        row.passed === false && (row.detail ?? "").startsWith("head-not-current:"),
+        `stale non-target remote: row refuses (detail=${JSON.stringify(row.detail)})`,
+      );
+      assert(
+        block === true && reason.includes("head-not-current"),
+        `stale non-target remote: guard refuses (${reason})`,
+      );
+    } finally {
+      rmSync(path.dirname(f.repo.dir), { recursive: true, force: true });
+    }
+  }
+
+  // Equal patch ids are not enough when the named ref is not the guarded tip:
+  // an empty-commit descendant has the reviewed tree, while the real tip has
+  // a whitespace-only tree change with the same stable patch id.
+  for (const remote of ["fork", "origin"] as const) {
+    const repo = setupRepo();
+    try {
+      const detached = detachedWorktree(repo, repo.tip);
+      const reviewed = repo.tip;
+      commitOnBranch(repo.dir, "a.txt", "a \n", "Consolidated at handoff");
+      const tip = sh(repo.dir, "rev-parse", "HEAD");
+      sh(repo.dir, "push", "-q", "origin", BRANCH);
+      sh(repo.dir, "checkout", "-q", "-b", "equivalent", reviewed);
+      sh(repo.dir, "commit", "--allow-empty", "-qm", "equivalent empty commit");
+      const equivalent = sh(repo.dir, "rev-parse", "HEAD");
+      sh(repo.dir, "checkout", "-q", BRANCH);
+      sh(repo.dir, "update-ref", `refs/remotes/${remote}/feature/x`, equivalent);
+      const execFn = forgeExec(repo.dir, { comments: [] });
+      const reviewedIdentity = await committedPatchIdentity(
+        execFn,
+        repo.dir,
+        reviewed,
+        "origin/main",
+      );
+      const tipIdentity = await committedPatchIdentity(execFn, repo.dir, tip, "origin/main");
+      assert(
+        reviewedIdentity.ok &&
+          tipIdentity.ok &&
+          reviewedIdentity.patchId === tipIdentity.patchId,
+        "same-patch/different-tree fixture: stable patch ids match",
+      );
+      const head = `${remote}/feature/x`;
+      const binding = await honestBinding(detached, repo.mergeBase, head);
+      const { row, block, reason } = await withEnv(
+        { PI_ENSEMBLE_ADVERSARIAL_PATCH_HEAD: undefined },
+        () =>
+          toolArm(detached, {
+            base: repo.mergeBase,
+            head,
+            binding: binding as never,
+            headOid: tip,
+            resolveBranch: true,
+          }),
+      );
+      assert(
+        row.passed === false && (row.detail ?? "").startsWith("head-not-current:"),
+        `non-tip equivalent commit: row refuses (${JSON.stringify(row.detail)})`,
+      );
+      assert(
+        block === true && reason.includes("head-not-current"),
+        `non-tip equivalent commit: guard refuses (${reason})`,
       );
     } finally {
       rmSync(path.dirname(repo.dir), { recursive: true, force: true });

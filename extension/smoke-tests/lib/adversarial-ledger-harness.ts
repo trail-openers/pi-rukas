@@ -217,6 +217,7 @@ export function forgeExec(
 	repo: string,
 	pr: { comments: string[] },
 	baseBranch = "main",
+	headOid?: string,
 ) {
 	// `o` is typed against `MergeExecFn`'s options (merge-target.ts), not a local
 	// `{ argv? }` shape: the guard calls this through that type, and a parameter
@@ -272,14 +273,14 @@ export function forgeExec(
 						mergeStateStatus: "CLEAN",
 						mergeable: "TRUE",
 						state: "OPEN",
-						headRefOid: sh(repo, "rev-parse", `origin/${BRANCH}`),
+						headRefOid: headOid ?? sh(repo, "rev-parse", `origin/${BRANCH}`),
 					}),
 				};
 			}
 			return {
 				stdout: JSON.stringify({
 					headRefName: BRANCH,
-					headRefOid: sh(repo, "rev-parse", `origin/${BRANCH}`),
+					headRefOid: headOid ?? sh(repo, "rev-parse", `origin/${BRANCH}`),
 					baseRefName: baseBranch,
 					author: { login: LEDGER_AUTHOR },
 					labels: [],
@@ -303,6 +304,7 @@ export async function guard(
 	repo: string,
 	pr: { comments: string[] },
 	baseBranch = "main",
+	headOid?: string,
 ) {
 	let handler: ((e: unknown, c: unknown) => Promise<unknown>) | undefined;
 	registerMergeGuard(
@@ -310,7 +312,7 @@ export async function guard(
 			on: (n: string, fn: typeof handler) =>
 				n === "tool_call" && (handler = fn),
 		} as never,
-		{ execFn: forgeExec(repo, pr, baseBranch) },
+		{ execFn: forgeExec(repo, pr, baseBranch, headOid) },
 	);
 	const prev = process.cwd();
 	process.chdir(repo);
@@ -391,6 +393,10 @@ export async function toolArm(
 		 * names a ref the repo actually has. Defaults to `main`; a `trunk` fixture
 		 * passes `"trunk"` (#1360 lens 2). */
 		baseBranch?: string;
+		/** The PR head OID, when the local remote-tracking ref is intentionally stale. */
+		headOid?: string;
+		/** Resolve the ledger branch from `head` instead of supplying it directly. */
+		resolveBranch?: boolean;
 	},
 ): Promise<{
 	row: LedgerEntry;
@@ -406,7 +412,7 @@ export async function toolArm(
 		{ ...APPROVED, ...params.result },
 		{
 			workCwd: repo,
-			branch: BRANCH,
+			branch: params.resolveBranch === true ? undefined : BRANCH,
 			base: params.base,
 			head: params.head,
 			toolPath: params.driverPath !== true,
@@ -415,7 +421,7 @@ export async function toolArm(
 		},
 	);
 	const row = await waitForRow(repo, "adversarial");
-	const g = await guard(repo, pr, params.baseBranch ?? "main");
+	const g = await guard(repo, pr, params.baseBranch ?? "main", params.headOid);
 	return { row, ...g, ledgerPath: ledgerFile(repo) };
 }
 

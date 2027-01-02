@@ -185,6 +185,21 @@ export function writeAdversarialLedgerEntry(
     // pass would then rest on a range nobody computed. Same executor as the
     // capture, same shared helpers, one seam.
     const mainline = await identityBase(execFn, c);
+    // Content equivalence is only for an exact branch ref, and only when the
+    // local branch and the remote tip the merge guard fetches agree. A suffix
+    // match would let another remote's stale ref key this branch's row.
+    const candidateRef =
+      headRef === branch
+        ? `refs/heads/${branch}`
+        : mainline.ok && headRef === `${mainline.remote}/${branch}`
+          ? `refs/remotes/${mainline.remote}/${branch}`
+          : undefined;
+    const targetRef = mainline.ok ? `refs/remotes/${mainline.remote}/${branch}` : undefined;
+    const [candidateTipSha, localTipSha, targetTipSha] = await Promise.all([
+      candidateRef ? resolveHeadSha(c, candidateRef, execFn) : undefined,
+      candidateRef ? resolveHeadSha(c, `refs/heads/${branch}`, execFn) : undefined,
+      candidateRef && targetRef ? resolveHeadSha(c, targetRef, execFn) : undefined,
+    ]);
     const binding =
       toolPath && !callerSupplied
         ? await decideToolPathRow({
@@ -203,10 +218,13 @@ export function writeAdversarialLedgerEntry(
             ...(namedHeadIsTip(headRef, mainline.ok ? mainline : undefined) || namedRefResolvesToTip
               ? {}
               : { namedHeadSha: headSha, namedHeadRef: headRef }),
-            // Only a branch-named head may be rebound by content equivalence.
-            // An explicit older commit keeps the strict head-not-current rule.
-            ...(headSha && (headRef === branch || headRef.endsWith(`/${branch}`))
-              ? { branchHeadSha: headSha }
+            // Only the exact local and guard-remote tips may be rebound by
+            // content equivalence; every other head stays strict.
+            ...(headSha &&
+            candidateTipSha === headSha &&
+            localTipSha === headSha &&
+            targetTipSha === headSha
+              ? { branchHeadSha: targetTipSha }
               : {}),
             ...(mainline.ok ? { mainline } : {}),
             execFn,
