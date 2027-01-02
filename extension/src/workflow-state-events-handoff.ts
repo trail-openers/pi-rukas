@@ -112,6 +112,8 @@ export type HandoffEmittedEvent = {
    * was verified on the issue. Absent when only the issue was targeted.
    */
   issueLabelApplied?: boolean;
+  /** The forge's redacted, 500-character-bounded reason when the issue label leg failed. */
+  issueLabelReason?: string;
   /** #798 — per-target label verification: the PR label. Absent when no PR exists. */
   prLabelApplied?: boolean;
   /** #674 — true when the driver consolidated the work onto the branch before rendering. */

@@ -8,6 +8,7 @@
  * forge's own view seam and reports what it saw.
  */
 
+import { redactClip } from "./decision-log.ts";
 import type { Forge } from "./forge.ts";
 import { trace } from "./trace.ts";
 import type { GateIntegrityEvent } from "./types.ts";
@@ -17,19 +18,24 @@ import type { WorkState } from "./workflow-state.ts";
 /** The label a park applies — every writer and the verification reader name the same label. */
 export const HANDOFF_LABEL = "needs-human-attention";
 
-/**
- * Read the attention label back from the target the park posted to (issue or
- * PR) via the forge's existing `issueView` / `prView` seam. A read failure is
- * reported as "not applied": a false "applied" in the reply is the worse lie.
- */
+/** Read the label through the forge, letting the caller keep a read failure's reason. */
+async function readHandoffLabel(
+  forge: Forge,
+  objType: "issue" | "pr",
+  targetId: number,
+): Promise<boolean> {
+  const view = objType === "pr" ? await forge.prView(targetId) : await forge.issueView(targetId);
+  return (view.labels ?? []).some((l) => l.name === HANDOFF_LABEL);
+}
+
+/** A read failure is "not applied": a false "applied" is the worse lie. */
 export async function verifyHandoffLabel(
   forge: Forge,
   objType: "issue" | "pr",
   targetId: number,
 ): Promise<boolean> {
   try {
-    const view = objType === "pr" ? await forge.prView(targetId) : await forge.issueView(targetId);
-    return (view.labels ?? []).some((l) => l.name === HANDOFF_LABEL);
+    return await readHandoffLabel(forge, objType, targetId);
   } catch (err) {
     trace(
       `work-driver: handoff label verification read failed (${objType} #${targetId}): ${(err as Error).message?.slice(0, 160)}`,
@@ -38,10 +44,55 @@ export async function verifyHandoffLabel(
   }
 }
 
+/** The detailed label leg keeps the forge's own failure text for the lean record. */
+export interface AttentionLabelResult {
+  applied: boolean;
+  reason?: string;
+}
+
+function errorMessage(err: unknown): string {
+  return (err as Error)?.message || String(err);
+}
+
 /**
- * Apply the attention label to one target and verify it. True only when the
- * read-back saw the label; every failure path traces and returns false.
+ * The classic create/add/verify leg, with an injectable add operation and a
+ * reason instead of a swallowed failure. A create error is only fatal when the
+ * later read-back cannot confirm the label; an existing label is the normal case.
  */
+export async function applyAttentionLabelDetailed(
+  forge: Forge,
+  objType: "issue" | "pr",
+  targetId: number,
+  traceLabel: string,
+  add: Forge["labelAdd"] = forge.labelAdd,
+): Promise<AttentionLabelResult> {
+  let createReason: string | undefined;
+  try {
+    await forge.labelCreate(HANDOFF_LABEL, "FFAA00");
+  } catch (err) {
+    createReason = errorMessage(err);
+  }
+  try {
+    await add(objType === "pr" ? "mr" : "issue", targetId, HANDOFF_LABEL);
+  } catch (err) {
+    const reason = errorMessage(err);
+    trace(`work-driver: ${traceLabel}: ${reason.slice(0, 160)}`);
+    return { applied: false, reason };
+  }
+  try {
+    if (await readHandoffLabel(forge, objType, targetId)) return { applied: true };
+    return {
+      applied: false,
+      reason: createReason ?? `label ${HANDOFF_LABEL} was not verified on ${objType} #${targetId}`,
+    };
+  } catch (err) {
+    const reason = errorMessage(err);
+    trace(`work-driver: ${traceLabel}: ${reason.slice(0, 160)}`);
+    return { applied: false, reason };
+  }
+}
+
+/** Apply the attention label to one target and verify it. */
 export async function applyAttentionLabel(
   forge: Forge,
   objType: "issue" | "pr",
@@ -86,10 +137,14 @@ export function makeHandoffEmittedEvent(opts: {
   delivery?: HandoffEmittedEvent["delivery"];
   targetType?: HandoffEmittedEvent["targetType"];
   targetNumber?: number;
+  issueLabelApplied?: boolean;
+  issueLabelReason?: string;
   gateIntegrityEvents?: GateIntegrityEvent[];
 }): HandoffEmittedEvent {
   const declined =
     opts.labelSkipped === "issue-closed" || opts.state.pipelineState.handoffLabelSkipped === true;
+  const issueLabelReason =
+    opts.issueLabelReason === undefined ? undefined : redactClip(opts.issueLabelReason, 500);
   return {
     kind: "handoff-emitted",
     at: opts.at,
@@ -103,6 +158,8 @@ export function makeHandoffEmittedEvent(opts: {
     ...(opts.labelSkipped === undefined ? {} : { labelSkipped: opts.labelSkipped }),
     ...(opts.targetType === undefined ? {} : { targetType: opts.targetType }),
     ...(opts.targetNumber === undefined ? {} : { targetNumber: opts.targetNumber }),
+    ...(opts.issueLabelApplied === undefined ? {} : { issueLabelApplied: opts.issueLabelApplied }),
+    ...(issueLabelReason === undefined ? {} : { issueLabelReason }),
     consolidated: opts.consolidated,
     ...(opts.gateIntegrityEvents === undefined
       ? {}

@@ -10,8 +10,8 @@
  *   - a handback whose comment the forge refused says it was NOT delivered. The
  *     step ends `done` either way, so `posted` on its outcome is the only record,
  *     and `HandoffResult`'s own not-delivered pair (`bodyError: "not-recorded"`,
- *     no `body`) is what carries it — plus `labelApplied: false`, since no lean
- *     step applies a label, and no `bodyFile`, since nothing in `lean/` writes one;
+ *     no `body`) is what carries it — plus `labelApplied: false`, because the
+ *     label leg runs only after a successful post, and no `bodyFile`, since nothing in `lean/` writes one;
  *   - the CHANNEL is read from the step, never from `PI_ENSEMBLE_HANDOFF_CHANNEL`
  *     again: the pair "the host owns it" / "nothing was sent" is one fact written
  *     by the step that decided whether to post, so a run that reported on the host
@@ -43,7 +43,7 @@ const log = leanLog;
 // handoff: the step still ends `done` (the run's verdict does not turn on a
 // comment), so `posted` on its outcome is the only record of the failure — and a
 // result that printed "delivered" would send a host to look at a comment nobody
-// posted. `labelApplied` is false on every lean path: no lean step applies one.
+// posted. A label leg that never ran or did not verify reports `labelApplied: false`.
 {
   const r = await drive(
     "handed-back",
@@ -76,11 +76,13 @@ const log = leanLog;
   );
 }
 
-// ── (3f) a delivered report is the forge channel, and STILL claims no label —
-// there is no label step in the lean machine, so `true` would be a claim from a
-// run that has no step to make it.
+// ── (3f) a delivered report is the forge channel, and reports the label leg's
+// observed result rather than inferring one from the comment.
 {
-  const r = await drive("handed-back", 10, log({ prUrl: URL, draft: false, dispatches: CHILDREN }));
+  const steps = log({ prUrl: URL, draft: false, dispatches: CHILDREN });
+  const last = steps[steps.length - 1] as Step;
+  last.outcome = { ...last.outcome, kind: "done", labelAttempted: true, labelApplied: true };
+  const r = await drive("handed-back", 10, steps);
   const i = r.issue ?? {};
   const handoff = i.handoff as Record<string, unknown>;
   assert(
@@ -88,8 +90,8 @@ const log = leanLog;
     `posted: a delivered report is the forge channel (got ${String(handoff.channel)})`,
   );
   assert(
-    handoff.labelApplied === false,
-    `posted: lean applies no needs-human-attention label (got ${String(handoff.labelApplied)})`,
+    handoff.labelApplied === true && handoff.labelReason === undefined,
+    `posted: the verified issue label and no failure reason (got ${JSON.stringify([handoff.labelApplied, handoff.labelReason])})`,
   );
   assert(
     handoff.bodyFile === undefined,

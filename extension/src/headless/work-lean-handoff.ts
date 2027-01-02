@@ -25,9 +25,10 @@
  *     failed (`handback`'s own reason says which of the two happened); the channel
  *     is read from the record, not from `PI_ENSEMBLE_HANDOFF_CHANNEL` again, so
  *     the projection and the step cannot disagree;
- *   - `labelApplied` is the reporting step's own `attention` record, and only
- *     `applied` is true; a closed issue is owed no label (`labelSkipped:
- *     "issue-closed"`), and the host channel applies none by contract (`"host-channel"`);
+ *   - `labelApplied` is the handback step's own label leg record. A failed
+ *     attempt carries its bounded reason; legacy closed-issue records keep
+ *     `labelSkipped: "issue-closed"`, and the host channel applies none by
+ *     contract (`"host-channel"`);
  *   - no `handoffBodyPath`: nothing in `lean/` writes a report file, and
  *     `handoffOf` turns one into `bodyFile` — a path a person would open to find
  *     no file there.
@@ -166,10 +167,27 @@ export function leanHandoff(run: LeanRun, cap: HeadlessCap | undefined): Handoff
   // the host arm unredacted would hand the host the bytes the forge was about to
   // refuse.
   const max = reported?.state === "decline" ? DECLINE_MAX : TEXT_MAX;
-  const attention = reported?.outcome?.attention;
+  const labelOutcome = posted && reported?.state === "handback" ? reported.outcome : undefined;
+  const attempted = labelOutcome?.labelAttempted === true;
+  // Legacy records may carry `attention` on either reporting step. Keep reading
+  // that historical fact only after a delivered comment; new decline steps never
+  // write it, and an unposted handback must stay not-delivered.
+  const legacyAttention =
+    posted && reported?.outcome?.labelAttempted === undefined
+      ? reported.outcome?.attention
+      : undefined;
+  const applied = attempted ? labelOutcome?.labelApplied === true : legacyAttention === "applied";
+  const labelReason =
+    attempted &&
+    labelOutcome?.labelApplied === false &&
+    typeof labelOutcome.labelReason === "string"
+      ? redactClip(labelOutcome.labelReason, TEXT_MAX)
+      : undefined;
   const label = {
-    labelApplied: attention === "applied",
-    ...(attention === "issue-closed" ? { labelSkipped: attention } : {}),
+    labelApplied: host ? false : applied,
+    ...(attempted ? { issueLabelApplied: applied } : {}),
+    ...(labelReason === undefined ? {} : { issueLabelReason: labelReason }),
+    ...(legacyAttention === "issue-closed" ? { labelSkipped: legacyAttention } : {}),
   };
   const clip = Math.max(0, max - marker.length - BODY_GAP.length);
   const integrity = gateIntegrityEventsFromEventLog(
@@ -185,7 +203,9 @@ export function leanHandoff(run: LeanRun, cap: HeadlessCap | undefined): Handoff
     return {
       channel: "forge",
       marker,
-      ...label,
+      labelApplied: label.labelApplied,
+      ...(label.labelSkipped === undefined ? {} : { labelSkipped: label.labelSkipped }),
+      ...(labelReason === undefined ? {} : { labelReason }),
       bodyError: "not-recorded",
       ...(integrity.length === 0 ? {} : { gateIntegrityEvents: integrity }),
     };

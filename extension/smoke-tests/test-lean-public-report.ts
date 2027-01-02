@@ -122,11 +122,11 @@ for (const name of FORGES) {
     `${name}, a question: its own marker, and a next step the author can take (${comment})`,
   );
   assert(
-    first.labels.issue?.includes("needs-human-attention") === true &&
-      a.r.issue.handoff?.labelApplied === true &&
+    first.calls.every((call) => !call.includes("--add-label")) &&
+      a.r.issue.handoff?.labelApplied === false &&
       a.r.issue.handoff.channel === "forge" &&
       (a.r.issue.handoff.body ?? "").includes("not-ready comment posted"),
-    `${name}, a question: the label of its neighbours, and a handoff (${JSON.stringify(a.r.issue.handoff)})`,
+    `${name}, a question: decline applies no label and still posts a handoff (${JSON.stringify(a.r.issue.handoff)})`,
   );
   const b = await question(name, "forge", a.forge);
   const c = await question(name, "forge", a.forge);

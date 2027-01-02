@@ -67,6 +67,12 @@ export interface Outcome extends DirectReviewFields, RefusalFields, UnpreparedFi
   personMerges?: true;
   /** `handback`/`decline` only: whether the comment reached the forge. The step never throws either way, so this is the ONLY record of a failed post; absent is read as NOT delivered. */
   posted?: boolean;
+  /** `handback` only: the forge label leg was attempted after a successful comment post. A closed issue uses the legacy `attention: "issue-closed"` skip instead. */
+  labelAttempted?: boolean;
+  /** `handback` only: the issue label was verified after that attempt. */
+  labelApplied?: boolean;
+  /** `handback` only: the forge's bounded, redacted reason when the label leg failed. */
+  labelReason?: string;
   /** `handback`/`decline` only: the comment the step built, recorded BEFORE the post was attempted, so a run that could not post still reports what it tried to say. Untrusted text: every reader redacts before publishing. */
   report?: string;
   /** `handback`/`decline` only: the CHANNEL this reporting step acted on — the step's own record, never `PI_ENSEMBLE_HANDOFF_CHANNEL` re-read at projection time, which is what keeps a host's document from contradicting a post the step already made. Absent is read as `"forge"`. */

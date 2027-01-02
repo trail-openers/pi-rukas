@@ -70,7 +70,7 @@ for (const forge of ["github", "gitlab"] as const) {
     `${forge}: the run's own is marked ready and put back to draft (${marked}; ${drafted})`,
   );
 
-  // ── the hand-back: the recorded one gets the label, and its address is given, once it is known to be ours.
+  // ── the hand-back: the issue gets the label, never the recorded PR; its address is given once known to be ours.
   const url = `https://forge.example/o/r/${forge === "github" ? "pull" : "-/merge_requests"}/42`;
   const steps = [
     decided("publish", { kind: "ok", prUrl: url }),
@@ -87,7 +87,7 @@ for (const forge of ["github", "gitlab"] as const) {
   } as HandlerCtx;
   const unsaid = `PR: ${url} (the forge did not say which repository it is from)`;
   for (const [name, patch, line, onPr] of [
-    ["the run's own", { row: {} }, `PR: ${url}`, true],
+    ["the run's own", { row: {} }, `PR: ${url}`, false],
     [
       "another repository's",
       { row: crossed(forge) },
@@ -111,7 +111,7 @@ for (const forge of ["github", "gitlab"] as const) {
     const on = (n: string): boolean => labels.includes(n);
     assert(
       on("7") && on("42") === onPr && comments.at(-1)?.split("\n").at(-1) === line,
-      `${forge}, hand-back, ${name}: the label on the issue${onPr ? " and the PR" : " alone"}, and "${line}" (${labels.join()}; ${String(comments.at(-1)?.split("\n").at(-1))})`,
+      `${forge}, hand-back, ${name}: the issue label alone, and "${line}" (${labels.join()}; ${String(comments.at(-1)?.split("\n").at(-1))})`,
     );
     const host = await rig.within(() => hostHandback(rig.repoRoot, ISSUE, ctx));
     assert(

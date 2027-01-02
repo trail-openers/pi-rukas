@@ -11,9 +11,8 @@ import { handbackMarker, notReadyBody, refusalMarker, refusalNext } from "./lean
 import { unpreparedLines } from "./lean-unprepared.ts";
 import type { HandlerCtx } from "./lean/engine.ts";
 import { handbackOutcome } from "./lean/handback.ts";
-import { askRecordedPr, deliverComment, postAttention, startHandbackReads } from "./lean/io.ts";
+import { askRecordedPr, deliverComment, deliverLabel, startHandbackReads } from "./lean/io.ts";
 import { REPORT_FAILED_KIND } from "./lean/machine.ts";
-import type { RecordedPr } from "./lean/recorded-pr.ts";
 import type { Outcome, Step } from "./lean/state.ts";
 import { oneLine } from "./lean/text-fence.ts";
 import { PublicHygieneError } from "./public-hygiene-config.ts";
@@ -44,16 +43,6 @@ function failedRulesFromLog(steps: Step[]): string[] {
 }
 
 const FOUND = "an earlier comment already says this";
-
-/** The label, asked for beside the comment and never after it: the report's own wall must not grow by it. */
-async function asking(
-  repoRoot: string,
-  issue: number,
-  recorded: Promise<RecordedPr>,
-): Promise<Pick<Outcome, "attention">> {
-  const attention = await postAttention(repoRoot, issue, recorded);
-  return attention === undefined ? {} : { attention };
-}
 
 /** The refusal's parts, from the log. */
 function refusalParts(issue: number, steps: Step[]) {
@@ -95,7 +84,6 @@ export async function forgeDecline(
   steps: Step[],
 ): Promise<Outcome> {
   const { rules, marker, next } = refusalParts(issue, steps);
-  const asked = asking(repoRoot, issue, askRecordedPr(repoRoot, steps));
   const own = notReadyBody(issue, rules, next);
   try {
     const { how, withheld } = await deliver(own, (words) => {
@@ -108,7 +96,6 @@ export async function forgeDecline(
       channel: "forge",
       reason: how === "found" ? FOUND : "not-ready comment posted",
       report: withheld === undefined ? own : notReadyBody(issue, [withheld], next),
-      ...(await asked),
     };
   } catch (err) {
     // NOT `done`: the step log memoizes a completed step forever, so a swallowed throw here would read as
@@ -119,7 +106,6 @@ export async function forgeDecline(
       posted: false,
       channel: "forge",
       reason: `comment not posted: ${(err as Error).message}`,
-      ...(await asked),
     };
   }
 }
@@ -160,15 +146,11 @@ export async function forgeHandback(
       return deliverComment(root, n, said, "handback", marker, reads?.earlier);
     });
   };
-  const [outcome, asked] = await Promise.all([
-    handbackOutcome(quotable(ctx), post, undefined, recorded),
-    asking(repoRoot, issue, recorded),
-  ]);
+  const outcome = await handbackOutcome(quotable(ctx), post, undefined, recorded, deliverLabel);
   return {
     ...outcome,
     ...(outcome.posted === true && sent.how === "found" ? { reason: FOUND } : {}),
     ...(sent.withheld === undefined ? {} : { withheld: sent.withheld }),
-    ...asked,
   };
 }
 

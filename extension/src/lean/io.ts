@@ -10,12 +10,12 @@
 import { execp } from "../exec.ts";
 import type { Forge } from "../forge.ts";
 import { issueSpecOrThrow, withApprovedSpec } from "../issue-spec.ts";
-import type { AttentionOutcome } from "../lean-refusal-fields.ts";
-import { alreadySaid, askForAttention, publicLines } from "../lean-refusal.ts";
+import { alreadySaid, publicLines } from "../lean-refusal.ts";
 import { UNPREPARED_GUARDS } from "../lean-unprepared.ts";
 import { detectMainline } from "../mainline.ts";
 import { causeOf } from "../probe-cause.ts";
 import { resolveCycleForge } from "../work-driver-forge-ctx.ts";
+import { applyAttentionLabelDetailed } from "../work-driver-handoff-post.ts";
 import { netRefProblem } from "../work-driver-net-git.ts";
 import { fetchMainlineRef, fetchRefHeads } from "./base-fetch.ts";
 import type { Guard } from "./derive-guards.ts";
@@ -296,6 +296,7 @@ async function resolveMainlineBranch(repoRoot: string): Promise<string | undefin
  * forge", leave identical records and the case asserts nothing.
  */
 let commentPoster: ((issue: number, body: string) => Promise<void>) | undefined;
+let labelPoster: ((issue: number, label: string) => Promise<void>) | undefined;
 
 /**
  * Install `poster` and hand back the undo. Scoped to a test on purpose: this is the one place a lean run's
@@ -308,6 +309,16 @@ export function setLeanCommentPoster(
   commentPoster = poster;
   return () => {
     commentPoster = undefined;
+  };
+}
+
+/** Install the add-only label seam; `undefined` selects the forge adapter. */
+export function setLeanLabelPoster(
+  poster: ((issue: number, label: string) => Promise<void>) | undefined,
+): () => void {
+  labelPoster = poster;
+  return () => {
+    labelPoster = undefined;
   };
 }
 
@@ -336,6 +347,36 @@ export async function deliverComment(
   return "posted";
 }
 
+/** Apply and verify the handback's issue label after its comment has posted. */
+export async function deliverLabel(
+  repoRoot: string,
+  issue: number,
+): Promise<"applied" | "issue-closed"> {
+  const forge = await forgeFor(repoRoot);
+  if (!forge) throw new Error("no forge adapter: cannot apply the attention label");
+  // A closed issue is a deliberate skip, not a failed label write. An unreadable
+  // state is not proof of closure, so the normal create/add/verify leg still runs.
+  const closed = await forge.issueView(issue).then(
+    (view) => view.state.toLowerCase() === "closed",
+    () => false,
+  );
+  if (closed) return "issue-closed";
+  const poster = labelPoster;
+  const add =
+    poster === undefined
+      ? undefined
+      : (_target: "issue" | "mr", n: number, label: string) => poster(n, label);
+  const result = await applyAttentionLabelDetailed(
+    forge,
+    "issue",
+    issue,
+    "lean handback label failed",
+    add,
+  );
+  if (!result.applied) throw new Error(result.reason ?? "attention label was not applied");
+  return "applied";
+}
+
 /** The two forge reads a handback's marker needs, started before its rewind so they cost the report's wall
  * nothing. `undefined` when a seam takes the comment: nothing is then asked of a forge. */
 export function startHandbackReads(repoRoot: string, issue: number) {
@@ -344,18 +385,6 @@ export function startHandbackReads(repoRoot: string, issue: number) {
   // A failed read is reported where it is awaited.
   earlier.catch(() => undefined);
   return { earlier, text: fetchIssueBody(repoRoot, issue).catch(() => undefined) };
-}
-
-/** `needs-human-attention` for a run that ended on a person. With no forge, or a seam that takes the
- * comment instead of one, nothing is labelled and nothing is recorded. */
-export async function postAttention(
-  repoRoot: string,
-  issue: number,
-  recorded: Promise<RecordedPr>,
-): Promise<AttentionOutcome | undefined> {
-  if (commentPoster !== undefined) return undefined;
-  const forge = await forgeFor(repoRoot);
-  return forge && askForAttention(forge, issue, recorded);
 }
 
 /** The PR the run recorded, asked of the forge once for a whole report. With a seam that takes the comment no

@@ -10,6 +10,7 @@
  * wrong shape is a record that reads as evidence and never matches.
  */
 import { isFullCommitSha } from "../commit-sha.ts";
+import { redactClip } from "../decision-log.ts";
 import { attemptsField } from "../lean-direct-attempts.ts";
 import {
   directCertificateField,
@@ -57,6 +58,7 @@ export const PR_URL = /^https:\/\/\S+$/;
 export const PR_URL_MAX_CHARS = 500;
 /** The longest `directNoRepair` line the record keeps: the room's own sentence is well under it. */
 const NO_REPAIR_MAX = 500;
+const LABEL_REASON_MAX = 500;
 
 /**
  * The one reader of that rule: `url` as validated text, or `undefined`. Both callers ask
@@ -107,6 +109,10 @@ const OWNER_OF_FIELD: Readonly<Record<string, LeanState | readonly LeanState[]>>
   // The two steps that REPORT how a run ended are the only ones that may claim a comment
   // reached the forge.
   posted: REPORTING_STATES,
+  // The label verdict belongs to the forge handback leg alone, never to a decline or host report.
+  labelAttempted: "handback",
+  labelApplied: "handback",
+  labelReason: "handback",
   // Only they may carry the comment they built: a gate that stamped one would put a child's
   // prose on the record as the run's own closing statement.
   report: REPORTING_STATES,
@@ -259,6 +265,18 @@ export function outcomeProblem(oc: Record<string, unknown>, state?: LeanState): 
   // string would survive a reader that asks `if (outcome.posted)`.
   if (oc.posted !== undefined && typeof oc.posted !== "boolean")
     return "outcome posted must be a boolean";
+  for (const field of ["labelAttempted", "labelApplied"] as const) {
+    if (oc[field] !== undefined && typeof oc[field] !== "boolean")
+      return `outcome ${field} must be a boolean`;
+  }
+  if (oc.labelReason !== undefined && typeof oc.labelReason !== "string")
+    return "outcome labelReason must be a string";
+  if (
+    state === "handback" &&
+    oc.channel === "host" &&
+    ["labelAttempted", "labelApplied", "labelReason"].some((field) => oc[field] !== undefined)
+  )
+    return "outcome label fields are only recorded by a forge handback step";
   if (oc.personMerges !== undefined && oc.personMerges !== true)
     return "outcome personMerges must be true or absent";
   if (oc.ciNotRun !== undefined && (oc.ciNotRun !== true || oc.kind !== "red"))
@@ -348,6 +366,11 @@ export function buildOutcome(oc: Record<string, unknown>, state?: LeanState): Ou
     ...(oc.ciNotRun === true ? { ciNotRun: true } : {}),
     ...(oc.ciFailed === true ? { ciFailed: true } : {}),
     ...(typeof oc.posted === "boolean" ? { posted: oc.posted } : {}),
+    ...(typeof oc.labelAttempted === "boolean" ? { labelAttempted: oc.labelAttempted } : {}),
+    ...(typeof oc.labelApplied === "boolean" ? { labelApplied: oc.labelApplied } : {}),
+    ...(typeof oc.labelReason === "string"
+      ? { labelReason: redactClip(oc.labelReason, LABEL_REASON_MAX) }
+      : {}),
     // Rebuilt beside `posted`, because the two are ONE fact — who owns the channel, and did
     // anything reach them. Dropping `channel` would read as a forge post the forge refused.
     ...(oc.channel === "host" || oc.channel === "forge" ? { channel: oc.channel } : {}),
