@@ -26,6 +26,8 @@ import {
 } from "./verify-roster-command.ts";
 import { editedTestFiles, runEditedBaseVersions } from "./verify-roster-edited.ts";
 import { baseFilesFor } from "./verify-roster-ids.ts";
+import { rosterRoom } from "./verify-roster-room.ts";
+import { type RosterLegSink, secondsOf } from "./verify-roster-timing.ts";
 import { fullTierSatisfiedBy } from "./verify-suite-command.ts";
 import type { VerifyExec, VerifyRosterConfig } from "./verify-types.ts";
 
@@ -156,24 +158,6 @@ async function runProjectSuiteAtBase(opts: {
   }
 }
 
-/**
- * Seconds one roster leg took, to two decimals — the figure the gate records per leg. The clock is
- * the gate's, threaded from `directVerifyOutcome` (`ctx.now`), so a driven case's frozen clock
- * decides what a leg cost; the figure then says that a leg RAN under that clock, and a leg under a
- * running clock still says what it cost.
- */
-function secondsOf(now: () => number, at: number): number {
-  return Math.max(0, Math.round((now() - at) / 10) / 100);
-}
-
-/** What one roster leg cost, as the roster says it to the gate: the head run, the base run, and the
- *  edited files' base re-runs. A leg that never ran says nothing — silence is the absence of a figure,
- *  never a zero a reader could mistake for a run that took no time. */
-export type RosterLegSeconds = { head?: number; base?: number; edited?: number };
-
-/** The roster reports its own legs, because only it knows where its runs begin and end. */
-export type RosterLegSink = (seconds: RosterLegSeconds) => void;
-
 export async function buildProjectRoster(opts: {
   exec: VerifyExec;
   repoRoot: string;
@@ -193,6 +177,9 @@ export async function buildProjectRoster(opts: {
   now?: () => number;
   /** The gate's time left, in ms, when the whole base suite is asked for (an excused failure). Absent is `timeoutMs`. */
   remainingMs?: () => number;
+  /** The direct gate's room policy, evaluated again after the head run. */
+  baseLegsSkipped?: () => boolean;
+  baseSkipReason?: string;
   /** A second head run that passed everything, standing in for the first, and what the first had failing. */
   rerun?: { head: SuiteRun; unstable: string };
 }): Promise<ProjectRosterOutcome> {
@@ -243,7 +230,9 @@ export async function buildProjectRoster(opts: {
   // checkout and run whose answer cannot cover the head.
   const headGreen = headFailed.length === 0;
   const capSkip = !headGreen && headFailed.length >= ROSTER_NAMES_CAP;
-  const skipBase = headGreen || capSkip;
+  const { skip: roomSkip, reason: roomReason } = rosterRoom(opts);
+  if (roomSkip && !headGreen && !capSkip) return none(roomReason);
+  const skipBase = headGreen || capSkip || roomSkip;
   // THE BASE-LEG NARROWING. Both red arms range over the head's own failing tests, so a derived pytest is
   // run over their files alone. A command nobody confirmed also gets a file that passed at the head: a
   // test passing in the base run is the evidence that the command works there.
@@ -262,6 +251,7 @@ export async function buildProjectRoster(opts: {
   const baseAt = clock();
   // No file to run: no head failure, a cap skip, or only failures in files the base does not have.
   const runBase = ask.files?.length !== 0;
+  if (runBase && opts.baseLegsSkipped?.() === true) return none(roomReason);
   const runAtBase = (files?: { files?: string[] }, ms = timeoutMs) =>
     runProjectSuiteAtBase({
       exec,
@@ -282,6 +272,7 @@ export async function buildProjectRoster(opts: {
       ? headFailed.filter((n) => base.ran && base.failed.includes(n))
       : [];
   if (shared.length > 0) {
+    if (opts.baseLegsSkipped?.() === true) return none(roomReason);
     // The whole base suite takes the time the gate has left. With none left the failure is not excused.
     // Capped by the per-run timeout every run has: an unbounded gate clock must not make the run unbounded.
     const ms = Math.floor(Math.min(timeoutMs, opts.remainingMs?.() ?? timeoutMs));
@@ -410,6 +401,8 @@ export async function buildProjectRoster(opts: {
       "this run edited pre-existing test files and no verify.test runner template is configured, so their base versions cannot be run",
     );
 
+  if (opts.baseLegsSkipped?.() === true && edited.length > 0)
+    return capReason === undefined ? none(roomReason) : redWith(capReason, absent);
   const editedAt = clock();
   const baseVersions = await runEditedBaseVersions({
     exec,
@@ -418,6 +411,9 @@ export async function buildProjectRoster(opts: {
     baseSha,
     template: config.test ?? "",
     timeoutMs,
+    remainingMs: opts.remainingMs,
+    baseLegsSkipped: opts.baseLegsSkipped,
+    baseSkipReason: opts.baseSkipReason,
     edited,
   });
   // The figure is said whether or not anything was re-run: an unedited run paid nothing, and a leg

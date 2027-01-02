@@ -37,7 +37,12 @@ import {
   type DirectVerifyMeasures,
   NEWLY_FAILING_MAX,
 } from "./lean-direct-fields.ts";
-import { gateClock } from "./lean-direct-gate-wall.ts";
+import {
+  DIRECT_BASE_SKIP_REASON,
+  directBaseLegsSkipped,
+  gateClock,
+} from "./lean-direct-gate-wall.ts";
+import { type Leg, refused } from "./lean-direct-leg.ts";
 import { directLegReason, directReason, directVerdictOf } from "./lean-direct-reason.ts";
 import { legLedger, resetGateTree } from "./lean-direct-tree.ts";
 import { ROSTER_NO_PASS, passedNothing } from "./lean-roster-no-pass.ts";
@@ -127,18 +132,6 @@ export interface DirectVerifyCtx {
   reserveMs: number;
 }
 
-/** One leg's answer: `undefined` passed, `judged` failed the work, `refused` declined to grade. */
-type Leg = { name: string; disclosure?: string } & (
-  | { kind: "pass"; reason?: string }
-  | { kind: "judged"; reason: string }
-  | { kind: "refused"; reason: string }
-);
-
-/** Why a leg declined to grade, in its own words. */
-function refused(name: string, reason: string, disclosure?: string): Leg {
-  return { name, kind: "refused", reason, ...(disclosure === undefined ? {} : { disclosure }) };
-}
-
 /**
  * Run the direct head's gate. Returns telemetry; NEVER routes, and throws only when git cannot read an
  * unprepared run's base — the caller records the answer beside the `direct` step and the run goes to
@@ -203,6 +196,7 @@ export async function directVerifyOutcome(
   // leg's timeout is what is left of it, and a leg that would start past it records a refusal naming it.
   const clock = gateClock(ctx.run.deadlineMs, ctx.now, ctx.reserveMs);
   const left = clock.left;
+  const skipBase = (): boolean => directBaseLegsSkipped(clock.deadlineLeft());
   const bounded = (): number => Math.max(1, Math.min(timeoutMs, left()));
   // The leg figures ride the run's clock — the same seam the wall's deadline is read on — so the
   // record says WHICH legs ran rather than how fast the host let them run.
@@ -281,6 +275,8 @@ export async function directVerifyOutcome(
       legSeconds: rosterLeg,
       now: ctx.now,
       remainingMs: left,
+      baseLegsSkipped: skipBase,
+      baseSkipReason: DIRECT_BASE_SKIP_REASON,
     }).catch((err: unknown) => ({
       status: "none" as const,
       reason: (err as Error)?.message ?? String(err),
@@ -374,6 +370,10 @@ export async function directVerifyOutcome(
     }
     if (rerun === undefined || !confirmTierRedFrom(rerun.ran)) {
       trace(`lean/direct: verify.${name} did not repeat at HEAD — treated as a flake`);
+      continue;
+    }
+    if (skipBase()) {
+      legs.push(refused(`verify.${name}`, `${DIRECT_BASE_SKIP_REASON}; ${one.reason}`));
       continue;
     }
     const probe = await probeTierAtBase({

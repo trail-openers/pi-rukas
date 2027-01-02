@@ -14,6 +14,7 @@ import { certifiedReview as reviewOutcome } from "../../src/lean-direct-certific
 import { withEnv } from "./env-scope.ts";
 import { gitExec } from "./lean-direct-git.ts";
 import { ON_NOW, ON_SPEC_BODY, runDirectCase } from "./lean-direct-on-arm.ts";
+import type { ChildTurn } from "./lean-direct-child-turn.ts";
 import { reviewer } from "./lean-direct-proof-fixture.ts";
 import { SOURCE_WRITE, suiteFilesOf } from "./lean-direct-rows.ts";
 import { depsWith } from "./lean-review-fixtures.ts";
@@ -28,6 +29,19 @@ export async function slowGateRun(o: {
   room: number;
   /** The issue body the gate's criteria are read from; the on arm's own body by default. */
   body?: string;
+  /** Run the project roster, whose base leg the near-deadline rows inspect. */
+  roster?: boolean;
+  /** The direct child's writes, when the row needs a red head rather than the default green one. */
+  turns?: ChildTurn[];
+  /** Extra files at the base commit, including a suite that is slow only in the base checkout. */
+  baseFiles?: Record<string, string>;
+  /** Base files that must be executable. */
+  baseExecutable?: string[];
+  /** Delay the proof reviewer, so a gate that spent the review's room is visible in its verdict. */
+  reviewerDelayMs?: number;
+  /** Optional proof checks and reply, when the row needs the review to execute a check. */
+  reviewerChecks?: Record<string, string>;
+  reviewerReply?: string;
 }) {
   let anchor: number | undefined;
   let reviewers = 0;
@@ -35,7 +49,7 @@ export async function slowGateRun(o: {
   const ran = await withEnv(
     {
       PI_ENSEMBLE_LEAN_DIRECT_FIRST: "1",
-      PI_ENSEMBLE_LEAN_PROJECT_ROSTER: "0",
+      PI_ENSEMBLE_LEAN_PROJECT_ROSTER: o.roster === true ? "1" : "0",
       PI_ENSEMBLE_LEAN_DIRECT_GATE_WALL_MS: undefined,
       PI_ENSEMBLE_LEAN_DIRECT_PROOF_REVIEW: undefined,
       PI_ENSEMBLE_HANDOFF_TIMEOUT_MS: String(SHARE_ALLOWANCE_MS),
@@ -45,7 +59,7 @@ export async function slowGateRun(o: {
     },
     () =>
       runDirectCase({
-        turns: [{ writes: SOURCE_WRITE }],
+        turns: o.turns ?? [{ writes: SOURCE_WRITE }],
         directFirst: true,
         telemetryGate: { verify: o.verify, testDir: "tests" },
         telemetry: {
@@ -54,6 +68,8 @@ export async function slowGateRun(o: {
           fetchIssueBody: async () => body,
         },
         suiteFiles: suiteFilesOf("tests/retry_test.ts"),
+        ...(o.baseFiles === undefined ? {} : { baseFiles: o.baseFiles }),
+        ...(o.baseExecutable === undefined ? {} : { baseExecutable: o.baseExecutable }),
         // Anchored at the engine's first reading, after the repo exists.
         now: () => {
           anchor ??= Date.now();
@@ -68,7 +84,9 @@ export async function slowGateRun(o: {
               loadConfig: (root, base) => loadWorkConfig(execp, root, base),
               dispatch: async (spec) => {
                 reviewers++;
-                return reviewer({}, "REVIEW: DONE")(spec);
+                if (o.reviewerDelayMs !== undefined)
+                  await new Promise((resolve) => setTimeout(resolve, o.reviewerDelayMs));
+                return reviewer(o.reviewerChecks ?? {}, o.reviewerReply ?? "REVIEW: DONE")(spec);
               },
             }),
           ),

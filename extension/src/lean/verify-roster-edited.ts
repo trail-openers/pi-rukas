@@ -171,6 +171,11 @@ export async function runEditedBaseVersions(opts: {
   baseSha: string;
   template: string;
   timeoutMs: number;
+  /** The gate's remaining room, re-read before every base-version run. */
+  remainingMs?: () => number;
+  /** The direct gate's review-room policy, also re-read before every run. */
+  baseLegsSkipped?: () => boolean;
+  baseSkipReason?: string;
   edited: readonly string[];
 }): Promise<
   { ok: true; editedFiles: string[]; redFiles: string[] } | { ok: false; reason: string }
@@ -179,6 +184,13 @@ export async function runEditedBaseVersions(opts: {
   if (edited.length === 0) return { ok: true, editedFiles: [], redFiles: [] };
   const redFiles: string[] = [];
   for (const rel of edited) {
+    if (opts.baseLegsSkipped?.() === true)
+      return {
+        ok: false,
+        reason: opts.baseSkipReason ?? "base legs skipped to preserve the review reserve",
+      };
+    const ms = Math.floor(Math.min(timeoutMs, opts.remainingMs?.() ?? timeoutMs));
+    if (ms < 1) return { ok: false, reason: `no time left to run the base version of ${rel}` };
     const bytes = await gitShowBlob(exec, repoRoot, baseSha, rel);
     if (bytes === undefined)
       return {
@@ -201,7 +213,7 @@ export async function runEditedBaseVersions(opts: {
         // The SAME scrubbed env `runProjectSuite` gives the project's suite. A base version run that
         // inherited the driver's environment could see knobs the real tier never passes, and a
         // verdict it reached under them is not the verdict the project's runner would have reached.
-        limits: { timeoutMs, env: projectCommandEnv(process.env, wt) },
+        limits: { timeoutMs: ms, env: projectCommandEnv(process.env, wt) },
       });
       if (proof.kind === "infra")
         return {
