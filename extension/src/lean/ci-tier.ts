@@ -9,6 +9,7 @@ import { isFullCommitSha } from "../commit-sha.ts";
 import { ghAnswered, ghLastLine } from "../gh-failure.ts";
 import { ghJsonUnsupportedReason, isGhNoChecks } from "../gh-json-unsupported.ts";
 import { verifyHostEnv } from "../work-driver-verify-cmd.ts";
+import { fetchRefHeads } from "./base-fetch.ts";
 import { baseConflictReason } from "./ci-base-conflict.ts";
 import type { CiDeps } from "./ci-deps.ts";
 import { RULES_PAGE, ghBaseCommitCmd, ghReads, ghRequiredReads } from "./ci-deps.ts";
@@ -178,6 +179,21 @@ function json(text: string, why: string): unknown {
 }
 
 /**
+ * The commit an MR's target branch is at now. The MR's own `diff_refs.start_sha` is the target's head from
+ * when the source was last pushed, so after a push to the target it still names the old base.
+ */
+async function targetHead(deps: CiDeps, repoRoot: string, target: unknown): Promise<unknown> {
+  if (typeof target !== "string" || target === "") return undefined;
+  const heads = await fetchRefHeads(repoRoot, target, (cmd, opts) =>
+    deps.exec(cmd, opts ?? {}),
+  ).catch((err: unknown) => {
+    throw new GhReadError("could not read the MR's target branch", err);
+  });
+  const row = heads.stdout.split("\n").find((line) => line.endsWith(`\trefs/heads/${target}`));
+  return row?.split("\t")[0];
+}
+
+/**
  * One read of the forge, from ONE moment: the verdict and the head it is about.
  *
  * GitHub: verdict, rows and head out of the same `gh pr view` — two reads of a moving PR are two
@@ -185,7 +201,7 @@ function json(text: string, why: string): unknown {
  * comes from the REST pull-request read because older gh versions cannot request `baseRefOid`.
  *
  * GitLab: readiness is composed from `detailed_merge_status` and its cross-checks, head from
- * `diff_refs.head_sha` of the same reply.
+ * `diff_refs.head_sha` of the same reply; a conflict's restart base from the remote's target branch.
  */
 async function readForge(
   deps: CiDeps,
@@ -198,8 +214,9 @@ async function readForge(
     // Both reads are the adapter's own argv, so the command strings stay in its pinned glab form.
     const read = await glRead(forge, prNumber);
     const mr = forge.lastMrRow(prNumber) as
-      | { has_conflicts?: unknown; diff_refs?: { start_sha?: unknown } }
+      | { has_conflicts?: unknown; target_branch?: unknown }
       | undefined;
+    const conflict = mr?.has_conflicts === true || read.status === "conflict";
     return {
       state: undefined,
       mergeStateStatus: read.mergeStateStatus,
@@ -207,8 +224,8 @@ async function readForge(
       rows: read.rows,
       detail: read.detail,
       status: read.status,
-      conflict: mr?.has_conflicts === true || read.status === "conflict",
-      baseHead: mr?.diff_refs?.start_sha,
+      conflict,
+      baseHead: conflict ? await targetHead(deps, repoRoot, mr?.target_branch) : undefined,
     };
   }
   const reads = ghReads(prNumber);

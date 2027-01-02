@@ -55,6 +55,9 @@ const VALUE_OPTIONS: Record<string, ReadonlySet<string>> = {
     "--replace",
     "--max-depth",
     "--path-separator",
+    "--sort",
+    "--sortr",
+    "--iglob",
   ]),
   ag: new Set(["-e", "-f", "-m", "-A", "-B", "-C", "-G", "--file-search-parser"]),
   ack: new Set(["-e", "-f", "-m", "-A", "-B", "-C", "-G", "--sort"]),
@@ -89,7 +92,7 @@ const OPTIONAL_VALUE_OPTIONS: Record<string, ReadonlySet<string>> = {
 
 export const SHORT_VALUE: Record<string, string> = {
   grep: "efmABCDd",
-  rg: "efmABCgtTjMr",
+  rg: "efmABCgtTjMrd",
   ag: "efmABCG",
   ack: "efmABCG",
   sift: "efmABC",
@@ -99,8 +102,8 @@ export const SHORT_VALUE: Record<string, string> = {
 };
 
 export const SHORT_FLAGS: Record<string, string> = {
-  grep: "aAiInNoOpPqsSqwWxXzZblLUFE GHrR".replace(/ /g, ""),
-  rg: "aAiInNoOpPqsSqwWxXzZblLUFE GH0z".replace(/ /g, ""),
+  grep: "aAiInNoOpPqsSqwWxXzZblLUFE GHrRvchT".replace(/ /g, ""),
+  rg: "aAiInNoOpPqsSqwWxXzZblLUFE GH0zvcu.".replace(/ /g, ""),
   ag: "aAiInNoOpPqsSqwWxXzZblLUFE G H".replace(/ /g, ""),
   ack: "aAiInNoOpPqsSqwWxXzZblLUFE G H".replace(/ /g, ""),
   sift: "aAiInNoOpPqsSqwWxXzZblLUFE G H".replace(/ /g, ""),
@@ -112,6 +115,10 @@ export const SHORT_FLAGS: Record<string, string> = {
 const LONG_FLAGS: Record<string, ReadonlySet<string>> = {
   grep: new Set([
     "--recursive",
+    "--invert-match",
+    "--count",
+    "--byte-offset",
+    "--line-buffered",
     "--ignore-case",
     "--line-number",
     "--with-filename",
@@ -142,6 +149,17 @@ const LONG_FLAGS: Record<string, ReadonlySet<string>> = {
   ]),
   rg: new Set([
     "--follow",
+    "--invert-match",
+    "--unrestricted",
+    "--no-ignore-vcs",
+    "--case-sensitive",
+    "--multiline",
+    "--multiline-dotall",
+    "--pcre2",
+    "--column",
+    "--trim",
+    "--no-line-number",
+    "--line-buffered",
     "--hidden",
     "--no-ignore",
     "--ignore-case",

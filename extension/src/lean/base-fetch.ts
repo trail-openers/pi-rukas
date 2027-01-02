@@ -44,8 +44,9 @@ export async function fetchMainlineRef(repoRoot: string, name: string): Promise<
 export async function fetchRefHeads(
   repoRoot: string,
   name: string,
+  run: NetExec = exec,
 ): Promise<{ stdout: string; stderr?: string }> {
-  return runNetGit(exec, "git", {
+  return runNetGit(run, "git", {
     cwd: repoRoot,
     argv: ["ls-remote", "--heads", "origin", name],
     maxBuffer: 64 * 1024,

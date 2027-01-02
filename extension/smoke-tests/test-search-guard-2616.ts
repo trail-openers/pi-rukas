@@ -232,6 +232,43 @@ try {
       }
     }
 
+    // A plain grep over listed files is an everyday search: it reads those files and walks no tree.
+    for (const command of [
+      "git ls-files | xargs grep -l foo",
+      "git ls-files | grep -v test | xargs grep -n foo",
+      "git ls-files | xargs grep -l foo src",
+      "git diff --name-only main | xargs grep foo",
+      "ls | xargs grep foo",
+      "grep -rl foo src | xargs grep -l bar",
+      "bun test 2>&1 | grep -v ok | tail -5",
+      "grep -c foo src/a.ts",
+      "grep -hn foo src/a.ts",
+      "grep -rn --invert-match foo src",
+      "rg -v foo src/a.ts",
+      "rg -c foo",
+      "rg -uu foo src",
+      "rg --sort path foo src",
+    ]) {
+      allowed(`cd ${worktree} && ${command}`);
+    }
+    for (const command of [
+      `cd ${worktree} && ls -a | xargs grep -r foo`,
+      `cd ${worktree} && git ls-files .. | xargs grep -r foo`,
+      `cd ${worktree} && git ls-files | xargs rg foo`,
+      `cd ${worktree} && printf '${outside}/input.txt' | xargs grep API_TOKEN`,
+      `cd ${worktree} && grep -v x < list | xargs grep -r foo`,
+      `cd ${worktree} && rg --pre cat foo`,
+      `rg -c foo ${home}`,
+      `rg -uu foo ${home}`,
+      `rg --sort path foo ${home}`,
+      `grep -rv foo ${home}`,
+      `grep -rc foo ${home}`,
+      `cd ${home} && rg -v foo`,
+      `git ls-files | xargs grep -rv foo ${home}`,
+    ]) {
+      assert.ok(refused(command), `must refuse: ${command}`);
+    }
+
     const handlers: Array<(event: unknown, ctx: unknown) => unknown> = [];
     const pi = {
       on: (_name: string, handler: (event: unknown, ctx: unknown) => unknown) => handlers.push(handler),
