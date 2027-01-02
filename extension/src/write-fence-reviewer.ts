@@ -43,14 +43,23 @@
 import { statSync } from "node:fs";
 import path from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { isConfinedRole } from "./reviewer-scratch-home.ts";
+import { sendGateIntegrityEvent } from "./gate-integrity.ts";
+import { isConfinedRole, reviewerGitGuardEnabled } from "./reviewer-scratch-home.ts";
 import { UNISOLATED_CHILD_ENV } from "./reviewer-tree.ts";
 import { trace, traceWarn } from "./trace.ts";
 import { NOT_JUDGED_LOG_TOKEN } from "./write-fence-deletion-tokens.ts";
 import { CHILD_TMP_ENV } from "./write-fence-deletion.ts";
 import { appendWriteFenceRefusal } from "./write-fence-log.ts";
 import { isInside, safeResolve } from "./write-fence-path.ts";
+import { REVIEWER_REF_MOVE_LOG_TOKEN, firstReviewerRefMove } from "./write-fence-reviewer-git.ts";
 import { type WritePosition, writePositions } from "./write-fence-reviewer-positions.ts";
+
+export {
+  REVIEWER_REF_MOVE_LOG_TOKEN,
+  REVIEWER_REF_MOVE_REASON,
+  firstReviewerRefMove,
+} from "./write-fence-reviewer-git.ts";
+export type { ReviewerRefMoveHit } from "./write-fence-reviewer-git.ts";
 
 /** The log line's `path` field for a confined-role write. Never the target. */
 export const REVIEWER_WRITE_LOG_TOKEN = "(reviewer write)";
@@ -80,6 +89,11 @@ export interface ReviewerRoots {
 export interface ReviewerHit {
   token: string;
   reason: string;
+  /** Structured command evidence; logReason keeps public log operands out. */
+  command?: string;
+  subcommand?: string;
+  /** The public log reason can omit operands that the child-facing text names. */
+  logReason?: string;
 }
 
 /** One usable absolute root, as the label it was named by and its realpath. */
@@ -146,7 +160,12 @@ function judgePosition(p: WritePosition, roots: ReviewerRoots): ReviewerHit | un
 export function firstReviewerWriteOutside(
   command: string,
   roots: ReviewerRoots,
+  options: { includeRefMove?: boolean } = {},
 ): ReviewerHit | undefined {
+  if (options.includeRefMove !== false) {
+    const refMove = firstReviewerRefMove(command);
+    if (refMove !== undefined) return refMove;
+  }
   for (const p of writePositions(command, roots.cwd)) {
     const hit = judgePosition(p, roots);
     if (hit !== undefined) return hit;
@@ -154,8 +173,9 @@ export function firstReviewerWriteOutside(
   return undefined;
 }
 
-/** The refusal the child sees: the rule, its roots, and never the target. */
-export function reviewerRefusalText(roots: ReviewerRoots, why: string): string {
+/** Path refusals name the roots; ref-moving git names the offending command instead. */
+export function reviewerRefusalText(roots: ReviewerRoots, why: string, token?: string): string {
+  if (token === REVIEWER_REF_MOVE_LOG_TOKEN) return `Refused: ${why}`;
   const allowed = roots.labels.length > 0 ? roots.labels.join(", ") : "none";
   return `Refused: ${why}. Your roots: ${allowed}. Write, move, link and remove inside those; the operator's home, a sibling worktree and the shared temp root are not yours to change.`;
 }
@@ -176,10 +196,11 @@ export function registerReviewerWriteGuard(
 ): void {
   const env = deps.env ?? process.env;
   const role = env.PI_ENSEMBLE_ROLE;
-  // Two gates, both read at registration: the switch (the operator's escape hatch
-  // for a review that must reach outside) and the role (only the read-only set has an
-  // unfenced bash and no write tool). A developer, ops or lens-fix child is untouched
-  // — the driver's fence is what confines them.
+  // The role and switches are read at registration: the write switch (the
+  // operator's escape hatch for a review that must reach outside), the git-only
+  // switch, and the role (only the read-only set has an unfenced bash and no
+  // write tool). A developer, ops or lens-fix child is untouched — the driver's
+  // fence is what confines them.
   if (env.PI_ENSEMBLE_REVIEWER_WRITE_GUARD === "0") return;
   if (!isConfinedRole(role)) return;
   const roots = deps.roots ?? reviewerRootsFrom(env, deps.cwd ?? process.cwd());
@@ -190,17 +211,19 @@ export function registerReviewerWriteGuard(
     if (typeof command !== "string") return;
     let hit: ReviewerHit | undefined;
     try {
-      hit = firstReviewerWriteOutside(command, roots);
+      hit = firstReviewerWriteOutside(command, roots, {
+        includeRefMove: reviewerGitGuardEnabled(env),
+      });
     } catch (err) {
       // An internal fault is a refusal too: the call was not judged, so it does not run.
       const reason = `reviewer write guard could not judge this call: ${(err as Error).message}`;
       trace(`write-fence-reviewer: ${reason}`);
-      recordRefusal(log, NOT_JUDGED_LOG_TOKEN, reason, role);
+      await recordRefusal(log, NOT_JUDGED_LOG_TOKEN, reason, role);
       return { block: true, reason };
     }
     if (hit === undefined) return;
-    const reason = reviewerRefusalText(roots, hit.reason);
-    recordRefusal(log, hit.token, reason, role);
+    const reason = reviewerRefusalText(roots, hit.reason, hit.token);
+    await recordRefusal(log, hit.token, reason, role, hit);
     return { block: true, reason };
   });
 }
@@ -213,15 +236,41 @@ export function registerReviewerWriteGuard(
  * neither exists does the line go to the ungated warn, declared uncounted. Never a
  * verdict change (R6).
  */
-function recordRefusal(
+async function recordRefusal(
   log: { scratch?: string; repo?: string },
   token: string,
   reason: string,
   role: string | undefined,
-): void {
+  hit?: ReviewerHit,
+): Promise<void> {
+  const at = Date.now();
+  if (
+    token === REVIEWER_REF_MOVE_LOG_TOKEN &&
+    hit?.command !== undefined &&
+    hit.subcommand !== undefined
+  ) {
+    await sendGateIntegrityEvent({
+      kind: "reviewer-ref-mutation",
+      command: hit.command,
+      subcommand: hit.subcommand,
+      reason: hit.logReason ?? reason,
+      at,
+    });
+  }
   const dir = log.scratch ?? process.env[CHILD_TMP_ENV] ?? "";
   if (dir !== "") {
-    appendWriteFenceRefusal(dir, { tool: "bash", path: token, reason, at: Date.now() }, log.repo);
+    appendWriteFenceRefusal(
+      dir,
+      {
+        tool: "bash",
+        path: token,
+        reason: hit?.logReason ?? reason,
+        at,
+        ...(hit?.command === undefined ? {} : { command: hit.command }),
+        ...(hit?.subcommand === undefined ? {} : { subcommand: hit.subcommand }),
+      },
+      log.repo,
+    );
     trace(`write-fence-reviewer: refused a write (${token})`);
     return;
   }

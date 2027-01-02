@@ -207,6 +207,9 @@ export function registerLensReviewTool(pi: ExtensionAPI) {
             toolUses: [],
             ms: Date.now() - start,
             exitCode: 0,
+            ...(summary.gateIntegrityEvents === undefined
+              ? {}
+              : { gateIntegrityEvents: summary.gateIntegrityEvents }),
           };
         },
       });

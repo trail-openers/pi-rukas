@@ -9,6 +9,7 @@
  * these, so a row that cannot be attributed to a role, a negative cost, or an `ok` that is not a
  * boolean each quietly corrupts the per-role comparison between the two engines.
  */
+import { gateIntegrityEventsFromUnknown } from "../gate-integrity.ts";
 import type { DispatchUsageRow } from "./step-budget.ts";
 
 /// The shape one lane or its reason must hold: a value that would print as STRUCTURE in the PR comment
@@ -69,6 +70,14 @@ export function isRunId(value: unknown): boolean {
  * with `isLine` so writer and loader cannot drift on where it sits. */
 export const STOP_REASON_MAX = 40;
 
+function validGateIntegrityEvents(value: unknown): boolean {
+  return (
+    value === undefined ||
+    (Array.isArray(value) &&
+      value.every((entry) => gateIntegrityEventsFromUnknown([entry]).length === 1))
+  );
+}
+
 /** Is this value a usage row of the shape `DispatchUsage` describes? */
 function isUsageRow(value: unknown): boolean {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
@@ -121,6 +130,8 @@ export function dispatchesProblem(value: unknown): string | undefined {
     // comparing against `"length"`. The same silence-is-never-a-pass rule as `role`.
     if (row.stopReason !== undefined && !isLine(row.stopReason, STOP_REASON_MAX))
       return `outcome dispatches[${String(i)}].stopReason must be a short printable single line`;
+    if (!validGateIntegrityEvents(row.gateIntegrityEvents))
+      return `outcome dispatches[${String(i)}].gateIntegrityEvents must contain reviewer-ref-mutation records`;
   }
   return undefined;
 }
@@ -135,6 +146,7 @@ export function validatedDispatches(value: unknown): DispatchUsageRow[] {
     if (typeof row.role !== "string" || row.role === "") continue;
     if (typeof row.ok !== "boolean" || !isMeasure(row.ms) || !isUsageRow(row.usage)) continue;
     if (row.runId !== undefined && !isRunId(row.runId)) continue;
+    if (!validGateIntegrityEvents(row.gateIntegrityEvents)) continue;
     const u = row.usage as Record<string, unknown>;
     // Each count is RE-DERIVED from the check rather than cast: `isUsageRow` already proved all six
     // are non-negative safe integers.
@@ -158,6 +170,9 @@ export function validatedDispatches(value: unknown): DispatchUsageRow[] {
       },
       ...(row.runId === undefined ? {} : { runId: row.runId as DispatchUsageRow["runId"] }),
       ...(typeof row.stopReason === "string" ? { stopReason: row.stopReason } : {}),
+      ...(row.gateIntegrityEvents === undefined
+        ? {}
+        : { gateIntegrityEvents: gateIntegrityEventsFromUnknown(row.gateIntegrityEvents) }),
     });
   }
   return out;

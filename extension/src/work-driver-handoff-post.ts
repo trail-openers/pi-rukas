@@ -10,6 +10,7 @@
 
 import type { Forge } from "./forge.ts";
 import { trace } from "./trace.ts";
+import type { GateIntegrityEvent } from "./types.ts";
 import type { HandoffEmittedEvent } from "./workflow-state-events-handoff.ts";
 import type { WorkState } from "./workflow-state.ts";
 
@@ -85,6 +86,7 @@ export function makeHandoffEmittedEvent(opts: {
   delivery?: HandoffEmittedEvent["delivery"];
   targetType?: HandoffEmittedEvent["targetType"];
   targetNumber?: number;
+  gateIntegrityEvents?: GateIntegrityEvent[];
 }): HandoffEmittedEvent {
   const declined =
     opts.labelSkipped === "issue-closed" || opts.state.pipelineState.handoffLabelSkipped === true;
@@ -102,6 +104,9 @@ export function makeHandoffEmittedEvent(opts: {
     ...(opts.targetType === undefined ? {} : { targetType: opts.targetType }),
     ...(opts.targetNumber === undefined ? {} : { targetNumber: opts.targetNumber }),
     consolidated: opts.consolidated,
+    ...(opts.gateIntegrityEvents === undefined
+      ? {}
+      : { gateIntegrityEvents: opts.gateIntegrityEvents }),
     ...(opts.consolidatedBranch === undefined
       ? {}
       : { consolidatedBranch: opts.consolidatedBranch }),

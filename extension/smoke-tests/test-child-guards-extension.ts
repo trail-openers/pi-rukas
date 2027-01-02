@@ -149,7 +149,10 @@ const stubExec = async (cmd: string): Promise<{ stdout: string }> => {
     "registerMergeGuard",
     "registerIssueCreationGuard",
     "registerDestructiveGitGuard",
-    // #1113 — the one ROLE-scoped member: it refuses `git push` for
+    // The read-only reviewer fence is role-scoped and lives in the same
+    // shared block so trust and strict/headless children load it once.
+    "registerReviewerWriteGuard",
+    // #1113 — the developer push ban is also ROLE-scoped: it refuses `git push` for
     // PI_ENSEMBLE_ROLE=developer only. It belongs in the shared block for the
     // same reason the other three do — trust and sandbox children get nothing
     // but this block — and its role clause keeps every other role inert.

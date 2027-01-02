@@ -53,6 +53,7 @@
  */
 
 import { redactClip } from "../decision-log.ts";
+import { gateIntegrityEventsFromEventLog } from "../gate-integrity.ts";
 import { type Outcome, type Step, newestDecided } from "../lean/state.ts";
 import type { LeanRun } from "../lean/state.ts";
 import { handoffMarker } from "../work-driver-handoff-channel.ts";
@@ -171,10 +172,23 @@ export function leanHandoff(run: LeanRun, cap: HeadlessCap | undefined): Handoff
     ...(attention === "issue-closed" ? { labelSkipped: attention } : {}),
   };
   const clip = Math.max(0, max - marker.length - BODY_GAP.length);
+  const integrity = gateIntegrityEventsFromEventLog(
+    run.steps.flatMap((step) => [
+      step.outcome,
+      ...(step.outcome?.dispatches ?? []),
+      ...(step.progress?.dispatches ?? []),
+    ]),
+  );
   if (!posted && !host) {
     // Nothing reached the forge: no delivery provenance and no text —
     // `HandoffResult`'s own not-delivered pair.
-    return { channel: "forge", marker, ...label, bodyError: "not-recorded" };
+    return {
+      channel: "forge",
+      marker,
+      ...label,
+      bodyError: "not-recorded",
+      ...(integrity.length === 0 ? {} : { gateIntegrityEvents: integrity }),
+    };
   }
   const event = makeHandoffEmittedEvent({
     at,
@@ -205,6 +219,7 @@ export function leanHandoff(run: LeanRun, cap: HeadlessCap | undefined): Handoff
           targetNumber: run.issue,
         }),
     consolidated: false,
+    ...(integrity.length === 0 ? {} : { gateIntegrityEvents: integrity }),
   });
   return handoffOf({ ...initialState(run.issue), eventLog: [event] }, cap);
 }

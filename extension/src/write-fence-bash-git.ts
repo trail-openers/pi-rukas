@@ -67,7 +67,7 @@ function configWritesShared(rest: Word[]): boolean {
 }
 
 /** Git subcommands that only read. A `git -C <dir>` running one of these writes nothing. */
-const READ_ONLY_GIT = new Set([
+export const READ_ONLY_GIT = new Set([
   "log",
   "status",
   "diff",

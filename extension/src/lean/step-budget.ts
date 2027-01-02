@@ -78,6 +78,8 @@ export interface DispatchUsageRow {
   /** The last assistant turn's stop reason, as the child's replay recorded it. Absent when nobody
    *  recorded one — which is not the same fact as the turn having ended cleanly. */
   stopReason?: string;
+  /** Reviewer gate-integrity evidence, independent of the child's verdict. */
+  gateIntegrityEvents?: DispatchResult["gateIntegrityEvents"];
 }
 
 /**
@@ -277,6 +279,9 @@ export function dispatchUsageRow(result: DispatchResult): DispatchUsageRow {
     ok: result.ok && result.killCause === undefined && result.errorStop === undefined,
     usage: result.usage ?? ZERO_DISPATCH_USAGE,
     ...(typeof result.stopReason === "string" ? { stopReason: result.stopReason } : {}),
+    ...(result.gateIntegrityEvents === undefined
+      ? {}
+      : { gateIntegrityEvents: result.gateIntegrityEvents }),
   };
 }
 

@@ -86,6 +86,16 @@ export interface DispatchUsage {
   toolErrors?: number;
 }
 
+/** A deterministic gate-integrity event, separate from a review verdict. */
+export interface GateIntegrityEvent {
+  kind: "reviewer-ref-mutation";
+  /** The complete bash command, retained for the orchestrator rather than the child. */
+  command: string;
+  subcommand: string;
+  reason: string;
+  at: number;
+}
+
 export interface DispatchResult {
   role: string;
   ok: boolean;
@@ -431,6 +441,11 @@ export interface DispatchResult {
    * as a single dispatch's, or `dispatch_parallel` becomes the undisclosed path.
    */
   operatorConfig?: string[];
+  /**
+   * Reviewer gate-integrity events observed by the child-side fence. This is
+   * evidence about the gate, not a review verdict or an infra-failure cause.
+   */
+  gateIntegrityEvents?: GateIntegrityEvent[];
 }
 
 /**

@@ -64,6 +64,8 @@ export interface LensReviewSummary {
   totalFindings: number;
   bySeverity: Record<Severity, number>;
   lenses: LensRunResult[];
+  /** Reviewer ref-mutation attempts, kept separate from the review verdict. */
+  gateIntegrityEvents?: DispatchResult["gateIntegrityEvents"];
   /** #543 — a dispatch-cap kill (loop / token-budget) hit one of the lens
    * children; the driver emits the fixed-literal cap-hit from this. */
   capKill?: DispatchResult["killCause"];

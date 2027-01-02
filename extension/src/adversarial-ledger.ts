@@ -165,6 +165,7 @@ export function writeAdversarialLedgerEntry(
     const callerSupplied = params.callerSuppliedDiff === true;
     const outcome = result.loopOutcome ?? "completed";
     const verdictPassed = adversarialPassed(result);
+    const gateIntegrityEvents = result.gateIntegrityEvents ?? [];
     const toolPath = params.toolPath === true;
     // #1360 — the binding fields the row stores come from the VERIFIED
     // decision, never from the raw capture: a capture is what a round recorded,
@@ -209,18 +210,23 @@ export function writeAdversarialLedgerEntry(
         : undefined;
     const refusedByBinding = binding !== undefined && !binding.ok;
     const bound = binding?.ok ? binding : undefined;
-    const detail = callerSupplied
-      ? `${outcome} (caller-supplied diff)`
-      : refusedByBinding && verdictPassed
-        ? (binding.detail ?? `${outcome} (review range unverifiable)`)
-        : outcome;
+    const detail =
+      gateIntegrityEvents.length > 0
+        ? `${outcome} (gate-integrity)`
+        : callerSupplied
+          ? `${outcome} (caller-supplied diff)`
+          : refusedByBinding && verdictPassed
+            ? (binding.detail ?? `${outcome} (review range unverifiable)`)
+            : outcome;
     const entry: LedgerEntry = {
       branch,
       kind: "adversarial",
       patchId: computed.patchId,
-      passed: verdictPassed && !callerSupplied && !refusedByBinding,
+      passed:
+        verdictPassed && !callerSupplied && !refusedByBinding && gateIntegrityEvents.length === 0,
       at: Date.now(),
       detail,
+      ...(gateIntegrityEvents.length > 0 ? { gateIntegrityEvents } : {}),
       ...(headSha ? { headSha } : {}),
       // #1557 — the nonce is caller-supplied text landing in the merge
       // guard's authority record, so the write boundary bounds it to a

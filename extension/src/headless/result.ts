@@ -9,7 +9,9 @@
  * file or pi-rukas source.
  */
 
+import { gateIntegrityEventsFromEventLog } from "../gate-integrity.ts";
 import type { ResourceReport } from "../resource-budget.ts";
+import type { GateIntegrityEvent } from "../types.ts";
 import type { UsageTotals } from "../usage-fold.ts";
 import type { CauseClass } from "../work-driver-cause-table.ts";
 import { handoffMarker, parseHandoffMarker } from "../work-driver-handoff-channel.ts";
@@ -91,6 +93,8 @@ export interface HandoffResult {
    * written). Absent only on a handoff recorded before #1327: `bodyError` says so.
    */
   body?: string;
+  /** Reviewer gate-integrity events, separate from the handoff verdict. */
+  gateIntegrityEvents?: GateIntegrityEvent[];
   /** Present instead of `body` when the cycle recorded no body. */
   bodyError?: "not-recorded" | "refused";
   /**
@@ -300,6 +304,8 @@ export function handoffOf(state: WorkState, cap: string | undefined): HandoffRes
     marker: markerOf(e.body) ?? handoffMarker(state.issue, cap),
     labelApplied: e.labelApplied,
   };
+  const integrity = gateIntegrityEventsFromEventLog(state.eventLog);
+  if (integrity.length > 0) h.gateIntegrityEvents = integrity;
   // #1696 — on the host channel a false label is the contract, not a failure;
   // say which, so a host does not report a decline as an outage.
   if (e.labelSkipped) h.labelSkipped = e.labelSkipped;

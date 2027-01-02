@@ -48,6 +48,7 @@ import {
   VERDICT_REASK_PROMPT,
   VERDICT_REASK_SOURCE_TAG,
 } from "./adversarial-verdict-reask-constants.ts";
+import { gateIntegrityFields } from "./gate-integrity.ts";
 import { emitSteered } from "./lifecycle-events.ts";
 import { type OneShotFailureFields, oneShotFailureDetail } from "./rpc-oneshot-child.ts";
 import { trace } from "./trace.ts";
@@ -95,6 +96,7 @@ function emitVerdictReask(jobId: string | undefined, role: string): void {
 export interface ReaskUnreadable {
   unreadable: true;
   text: string;
+  gateIntegrityEvents?: DispatchResult["gateIntegrityEvents"];
 }
 
 /** What the loop keeps from a successful re-ask: the STATUS the answer states,
@@ -109,6 +111,7 @@ export interface ReaskedVerdict {
   ms: number;
   usage: DispatchResult["usage"];
   source: typeof VERDICT_REASK_SOURCE_TAG;
+  gateIntegrityEvents?: DispatchResult["gateIntegrityEvents"];
 }
 
 /**
@@ -203,6 +206,7 @@ async function reaskAdversarialVerdict(args: {
     );
     return {
       failure: out.reason,
+      ...gateIntegrityFields(out),
       ...("loopEvidence" in out && out.loopEvidence !== undefined
         ? { loopEvidence: out.loopEvidence }
         : {}),
@@ -216,7 +220,7 @@ async function reaskAdversarialVerdict(args: {
   const answer = parseVerdict(out.text);
   if (answer.verdictParsed !== true) {
     trace(`adversarial: verdict re-ask answered without a readable verdict for ${transcriptPath}`);
-    return { unreadable: true, text: out.text };
+    return { unreadable: true, text: out.text, ...gateIntegrityFields(out) };
   }
   trace(`${VERDICT_REASK_SOURCE_TAG}: verdict obtained from a second child on ${transcriptPath}`);
   emitVerdictReask(args.jobId, args.role);
@@ -226,6 +230,7 @@ async function reaskAdversarialVerdict(args: {
     ms: Date.now() - start,
     usage: out.usage,
     source: VERDICT_REASK_SOURCE_TAG,
+    ...gateIntegrityFields(out),
   };
 }
 
@@ -277,6 +282,7 @@ async function reaskRoundAttempt(
     return {
       recovered: undefined,
       failure: recovered.failure,
+      ...gateIntegrityFields(recovered),
       ...(recovered.loopEvidence === undefined ? {} : { loopEvidence: recovered.loopEvidence }),
     };
   if ("unreadable" in recovered) {
@@ -286,7 +292,7 @@ async function reaskRoundAttempt(
       `adversarial: round ${String(round)} re-ask answered without a readable verdict — ` +
         `head ${JSON.stringify(recovered.text.slice(0, 120))}`,
     );
-    return { recovered: undefined, failure: "unreadable" };
+    return { recovered: undefined, failure: "unreadable", ...gateIntegrityFields(recovered) };
   }
   // The cost of the child is the round's; its attribution is nobody's.
   tally.accumulateUsageOnly({
@@ -297,6 +303,7 @@ async function reaskRoundAttempt(
     ms: recovered.ms,
     exitCode: 0,
     usage: recovered.usage,
+    ...gateIntegrityFields(recovered),
   });
   trace(`adversarial: round ${String(round)} ${VERDICT_REASK_NOTE} (${recovered.source})`);
   // The round's verdict object: the STATUS from the re-ask, the findings and raw
@@ -362,6 +369,7 @@ export interface ReaskAttempt {
   recovered: ReaskedRoundVerdict | undefined;
   failure?: ReaskRoundFailure;
   loopEvidence?: DispatchResult["loopEvidence"];
+  gateIntegrityEvents?: DispatchResult["gateIntegrityEvents"];
 }
 
 /** Record one round and turn a refusal in its re-ask into the cap result. */
@@ -383,6 +391,7 @@ export function recordAdversarialRound(
   if (asked?.failure === "refusal-loop") {
     const refusalResult: DispatchResult = {
       ...adv,
+      ...(asked === undefined ? {} : gateIntegrityFields(asked)),
       ok: false,
       killCause: "refusal-loop",
       ...(asked.loopEvidence === undefined ? {} : { loopEvidence: asked.loopEvidence }),
@@ -422,8 +431,10 @@ export function reaskInfraCtx<C extends { toRoundRecords: (rounds: never[]) => u
   ctx: C,
   asked: ReaskAttempt | undefined,
   rounds: RoundRecord[],
-): C {
-  return asked === undefined ? ctx : { ...ctx, toRoundRecords: () => toRoundRecords(rounds) };
+): C & { gateIntegrityEvents?: DispatchResult["gateIntegrityEvents"] } {
+  return asked === undefined
+    ? ctx
+    : { ...ctx, toRoundRecords: () => toRoundRecords(rounds), ...gateIntegrityFields(asked) };
 }
 
 /** The result text of a round whose verdict arrived through the re-ask: the

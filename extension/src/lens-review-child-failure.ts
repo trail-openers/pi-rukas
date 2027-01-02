@@ -221,5 +221,6 @@ export function failedLensRow(input: LensFailureInput): LensRunResult {
     // at its bound used to report the bound's MINUTES and nothing else, and the
     // findings it had already filed were the only part of it anyone kept.
     ...(result?.boundedPartial ? { boundedPartial: result.boundedPartial } : {}),
+    ...(result?.gateIntegrityEvents ? { gateIntegrityEvents: result.gateIntegrityEvents } : {}),
   };
 }

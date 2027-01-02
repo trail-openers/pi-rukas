@@ -27,6 +27,7 @@ import {
 import { committedPatchIdentity } from "./review-patch-identity.ts";
 import type { ReviewSeverity } from "./review-threshold.ts";
 import { trace, traceWarn } from "./trace.ts";
+import type { GateIntegrityEvent } from "./types.ts";
 
 import { execp } from "./exec.ts";
 
@@ -176,9 +177,11 @@ export function writeLensLedgerEntry(
    * behaviour: compute it here.
    */
   identity?: LensPatchIdentity,
+  gateIntegrityEvents?: GateIntegrityEvent[],
 ): Promise<LensLedgerOutcome> {
   const write = async (): Promise<LensLedgerOutcome> => {
     const c = cwd ?? process.cwd();
+    const integrity = gateIntegrityEvents ?? [];
     // #980 — the branch comes from the SHARED resolver (review-branch.ts:
     // explicit `branch` → branch-named `head` → rev-parse) — the same one
     // the lens review and the residual poster use — so all three key on the
@@ -209,9 +212,10 @@ export function writeLensLedgerEntry(
       branch: b,
       kind: "lens",
       patchId: computed.patchId,
-      passed: lensPassed(verdict, threshold),
+      passed: lensPassed(verdict, threshold) && integrity.length === 0,
       at: Date.now(),
-      detail: verdict,
+      detail: integrity.length > 0 ? `${verdict} (gate-integrity)` : verdict,
+      ...(integrity.length > 0 ? { gateIntegrityEvents: integrity } : {}),
       ...(hasCritical !== undefined ? { hasCritical } : {}),
       ...(blockingCounts ? { blockingCounts } : {}),
       ...(blockingBar ? { blockingBar } : {}),

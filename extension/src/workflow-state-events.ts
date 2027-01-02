@@ -176,6 +176,8 @@ export type WorkEvent =
       artifactPath?: string;
       /** #534 — tokens/cost the child actually consumed (see `withUsage`). */
       usage?: DispatchUsage;
+      /** Reviewer gate-integrity evidence, independent of the dispatch verdict. */
+      gateIntegrityEvents?: DispatchResult["gateIntegrityEvents"];
       /** #456 — per-lens lens-review timings; additive, old state files load unchanged. */
       lensTimings?: Array<{ lens: string; startMs: number; ms: number }>;
       /** #1779 (a): converted bound kill — absent = finished normally. */
@@ -196,6 +198,8 @@ export type WorkEvent =
       transcriptPath?: string;
       /** #534 — tokens flushed before the provider-error stop. */
       usage?: DispatchUsage;
+      /** Reviewer gate-integrity evidence, independent of the provider failure. */
+      gateIntegrityEvents?: DispatchResult["gateIntegrityEvents"];
     }
   | {
       kind: "dispatch-failed";
@@ -252,6 +256,8 @@ export type WorkEvent =
       diffUnreadable?: true;
       /** #534 — tokens flushed before the process-level failure. */
       usage?: DispatchUsage;
+      /** Reviewer gate-integrity evidence, independent of the process failure. */
+      gateIntegrityEvents?: DispatchResult["gateIntegrityEvents"];
     }
   | {
       kind: "lens-approved";

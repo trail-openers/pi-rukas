@@ -16,7 +16,13 @@
  */
 
 import type { ReaskRoundFailure } from "./adversarial-verdict-reask-child.ts";
-import type { AdversarialVerdict, DispatchResult, DispatchUsage } from "./types.ts";
+import { mergeGateIntegrityEvents, withGateIntegrityEvents } from "./gate-integrity.ts";
+import type {
+  AdversarialVerdict,
+  DispatchResult,
+  DispatchUsage,
+  GateIntegrityEvent,
+} from "./types.ts";
 import { addCount, andFromProvider } from "./usage-fold.ts";
 
 /** What a result carries when nothing ran at all. Module-local: the loop reads
@@ -39,13 +45,17 @@ export interface UsageTally {
   usage: DispatchUsage;
   lastTranscript: string | undefined;
   lastModel: string | undefined;
-  /** Fold one dispatch result in: its cost, its transcript, and the first model. */
+  /** Ref-mutation evidence accumulated from every child in this loop. */
+  gateIntegrityEvents: GateIntegrityEvent[];
+  /** Decorate a result with the events observed so far. */
+  decorate: (r: DispatchResult) => DispatchResult;
+  /** Fold one dispatch result in: its cost, integrity evidence, transcript, and first model. */
   accumulate: (r: DispatchResult) => void;
   /**
-   * Fold a child's COST in and nothing else. The re-ask is a child the round
-   * paid for, so its tokens belong in the totals; its transcript and model do
-   * not, because the round is the ORIGINAL reviewer's round and its result must
-   * keep naming the reviewer's session and model.
+   * Fold a child's COST and gate-integrity evidence in. The re-ask is a child
+   * the round paid for, so its tokens and any refused mutation belong in the
+   * totals; its transcript and model do not, because the round is the ORIGINAL
+   * reviewer's round and its result must keep naming the reviewer's session and model.
    */
   accumulateUsageOnly: (r: DispatchResult) => void;
 }
@@ -54,8 +64,13 @@ export function createUsageTally(): UsageTally {
   const usage = emptyUsage();
   let lastTranscript: string | undefined;
   let lastModel: string | undefined;
+  const integrity: GateIntegrityEvent[] = [];
   return {
     usage,
+    get gateIntegrityEvents() {
+      return integrity;
+    },
+    decorate: (r: DispatchResult) => withGateIntegrityEvents(r, integrity),
     get lastTranscript() {
       return lastTranscript;
     },
@@ -64,11 +79,20 @@ export function createUsageTally(): UsageTally {
     },
     accumulate: (r: DispatchResult) => {
       accumulateUsage(r);
+      accumulateIntegrity(r);
       if (r.transcriptPath) lastTranscript = r.transcriptPath;
       if (r.model && !lastModel) lastModel = r.model;
     },
-    accumulateUsageOnly: accumulateUsage,
+    accumulateUsageOnly: (r: DispatchResult) => {
+      accumulateUsage(r);
+      accumulateIntegrity(r);
+    },
   };
+
+  function accumulateIntegrity(r: DispatchResult): void {
+    const merged = mergeGateIntegrityEvents(integrity, r.gateIntegrityEvents);
+    integrity.splice(0, integrity.length, ...merged);
+  }
 
   /** The cost half of {@link accumulate}, alone. */
   function accumulateUsage(r: DispatchResult): void {

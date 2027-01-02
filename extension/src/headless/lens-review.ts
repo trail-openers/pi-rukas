@@ -14,7 +14,7 @@
  *       not an approval, and the JSON says so)
  *  10   ISSUES_FOUND
  *  20   CRITICAL_ISSUES_FOUND
- *  30   REVIEW_INCOMPLETE (or REVIEW_INCOMPLETE_STREAK)
+ *  30   REVIEW_INCOMPLETE (or REVIEW_INCOMPLETE_STREAK), or a gate-integrity event
  *  40   bad arguments, or ROUND_CAP_REACHED (the round budget refused the run)
  */
 
@@ -109,9 +109,14 @@ export async function runLensReviewVerb(
   } else {
     summary = admission.refusal;
   }
-  const exitCode = summary.noReview ? EXIT.merged : LENS_VERDICT_EXIT[summary.verdict];
+  const hasIntegrityEvents = (summary.gateIntegrityEvents?.length ?? 0) > 0;
+  const exitCode = hasIntegrityEvents
+    ? EXIT.crash
+    : summary.noReview
+      ? EXIT.merged
+      : LENS_VERDICT_EXIT[summary.verdict];
   ctx.host.sendUserMessage(
-    `lens-review: ${summary.noReview ? "no review" : summary.verdict} (exit ${exitCode})`,
+    `lens-review: ${summary.noReview ? "no review" : summary.verdict}${hasIntegrityEvents ? " (gate-integrity)" : ""} (exit ${exitCode})`,
     { deliverAs: "steer" },
   );
   return {
@@ -137,6 +142,9 @@ export async function runLensReviewVerb(
           }
         : {}),
       ...(summary.reviewedHead ? { reviewedHead: summary.reviewedHead } : {}),
+      ...(summary.gateIntegrityEvents === undefined
+        ? {}
+        : { gateIntegrityEvents: summary.gateIntegrityEvents }),
       ...(summary.deltaReview ? { deltaReview: summary.deltaReview } : {}),
       ...(summary.usage ? { usage: summary.usage } : {}),
       ...(ledger ? { ledger } : {}),

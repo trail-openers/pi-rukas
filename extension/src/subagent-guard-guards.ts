@@ -13,6 +13,7 @@ import { registerForgeReadGuard } from "./child-forge-read-guard.ts";
 import { registerClaudeAuthGuard } from "./claude-auth-guard.ts";
 import { registerDeveloperPushGuard } from "./developer-push-guard.ts";
 import { execp } from "./exec.ts";
+import { unrefGateIntegrityChannel } from "./gate-integrity.ts";
 import { registerGitConfigWriteGuard } from "./git-config-write-guard.ts";
 import { registerHeadlessDriverGuard } from "./headless-driver-guard.ts";
 import { registerIssueCreationGuard } from "./issue-creation-guard.ts";
@@ -21,6 +22,7 @@ import { registerMergeGuard } from "./merge-guard.ts";
 import { registerDestructiveGitGuard } from "./permission-subagent-guard.ts";
 import { registerPublicHygieneGuard } from "./public-hygiene-guard.ts";
 import { registerReviewBashTimeout } from "./review-bash-timeout.ts";
+import { registerReviewerWriteGuard } from "./write-fence-reviewer.ts";
 
 /**
  * The options the hygiene guard is registered with, in every process that loads
@@ -37,6 +39,7 @@ import { registerReviewBashTimeout } from "./review-bash-timeout.ts";
 const HYGIENE_OPTS = { execFn: execp };
 
 export function registerModeIndependentGuards(pi: ExtensionAPI): void {
+  unrefGateIntegrityChannel();
   // BEFORE every bypass below. Trust mode is the default on an interactive
   // host and sandbox mode is the default in a container, so a guard placed
   // after them would, in practice, never run — which is exactly the state that
@@ -48,6 +51,9 @@ export function registerModeIndependentGuards(pi: ExtensionAPI): void {
   // destroy work the harness has not captured yet?", and the answer is no,
   // whatever the trust level — the container fence and the operator's trust
   // both protect the HOST, and neither protects the developer's own diff.
+  // The read-only reviewer fence is role-scoped and must run before the
+  // universal destructive-git rule so its own ref-moving refusal is visible.
+  registerReviewerWriteGuard(pi);
   registerDestructiveGitGuard(pi);
   // #598 — same mode-independence for the second un-gated door: PM filed
   // three non-trivial issues inline in one session (#591/#592/#594) through a

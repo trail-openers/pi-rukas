@@ -10,6 +10,7 @@
  */
 
 import type { ReviewSeverity } from "./review-threshold.ts";
+import type { GateIntegrityEvent } from "./types.ts";
 
 /** The two review kinds the ledger tracks — and what a merge needs of each. */
 export type ReviewKind = "adversarial" | "lens";
@@ -31,6 +32,8 @@ export interface LedgerEntry {
   at: number;
   /** One line of what the review concluded, for the operator's audit. */
   detail?: string;
+  /** Reviewer gate-integrity evidence; present independently of the verdict. */
+  gateIntegrityEvents?: GateIntegrityEvent[];
   /** #973 — lens entries only: the branch-scoped round number this review
    * ran as (the previous latest lens entry's round + 1; a legacy entry
    * without `round` counts as round 1). Stored because the per-(branch, kind)

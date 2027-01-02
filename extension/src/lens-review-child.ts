@@ -21,6 +21,7 @@ import { lensRetryAllowed } from "./lens-review-child-kill-cause.ts";
 import { deliverLensSteer } from "./lens-review-child-stdin.ts";
 import { lensPromptFor } from "./lens-review-format.ts";
 import { NO_TEXT_PLACEHOLDER } from "./lens-review-incomplete.ts";
+import { accumulateLensIntegrity, lensReviewerResultFields } from "./lens-review-result-fields.ts";
 import { LENS_REPORTER_PATH, type LensDef } from "./lens-review.ts";
 import type { LensRunResult } from "./lens-review.ts";
 import type { RosterEntry } from "./lens-roster.ts";
@@ -333,6 +334,7 @@ export async function runLensChild(opts: {
             onSteer: (message) => deliverLensSteer(deckKey, () => lensStdin, message),
           },
         );
+        result = accumulateLensIntegrity(result, opts);
         if (result.ok && result.killCause !== "refusal-loop") {
           lastError = undefined;
           break; // success
@@ -489,12 +491,10 @@ export async function runLensChild(opts: {
     skillDelivered,
     // #2040 — see the failed-branch site above: the child's own recorded calls
     // are the evidence the unproven-HIGH cap reads, kept per child.
-    toolUses: result.toolUses,
-    ...(result.toolResults ? { toolResults: result.toolResults } : {}),
     // #2943 — the repeat bound can end a child that had already filed findings
     // and written its closing summary, which is a reviewed lane by the rule
     // below. Its facts still belong in the report: the operator must see that
     // this lane was cut short, and by what.
-    ...(result.boundedPartial ? { boundedPartial: result.boundedPartial } : {}),
+    ...lensReviewerResultFields(result),
   };
 }

@@ -82,6 +82,26 @@ for (const [name, s, code] of cases) {
   assert(released === 1, `${name}: the admitted round was released`);
 }
 {
+  next = summary("APPROVED", {
+    gateIntegrityEvents: [
+      {
+        kind: "reviewer-ref-mutation",
+        command: "git commit -m probe",
+        subcommand: "commit",
+        reason: "reviewer roles may not move git refs",
+        at: 1,
+      },
+    ],
+  });
+  const r = await runVerb("lens-review", [], REPO, lens);
+  assert(r.code === 30, `gate integrity cannot exit as an approved review (got ${r.code})`);
+  assert(
+    Array.isArray(r.doc.gateIntegrityEvents) && r.doc.gateIntegrityEvents.length === 1,
+    "the headless JSON retains the gate-integrity event",
+  );
+}
+
+{
   const opts = ran[0] ?? {};
   assert(
     opts.cwd === REPO && opts.base === "main" && opts.head === "feature/x",

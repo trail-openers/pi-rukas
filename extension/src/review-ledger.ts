@@ -245,7 +245,10 @@ export function adversarialPassed(result: {
   loopOutcome?: string;
   errorStop?: unknown;
   killCause?: string;
+  gateIntegrityEvents?: unknown;
 }): boolean {
+  if (Array.isArray(result.gateIntegrityEvents) && result.gateIntegrityEvents.length > 0)
+    return false;
   if (result.loopOutcome && result.loopOutcome !== "approved") return false;
   if (!result.ok) return false;
   if (result.errorStop || result.killCause) return false;

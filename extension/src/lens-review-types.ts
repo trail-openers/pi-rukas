@@ -126,6 +126,8 @@ export interface LensRunResult {
    * SIGTERM'd looped child is a non-zero exit, and without this guard the
    * retry below would undo the kill up to MAX_LENS_ATTEMPTS times. */
   killCause?: DispatchResult["killCause"];
+  /** Ref-mutation attempts observed by this lens child's gate. */
+  gateIntegrityEvents?: DispatchResult["gateIntegrityEvents"];
   /** #543 — the F1 streak evidence at a loop kill, threaded so the
    * driver's capEvidence write has the tool + count to render. */
   loopEvidence?: DispatchResult["loopEvidence"];
