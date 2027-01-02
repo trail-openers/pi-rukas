@@ -374,6 +374,7 @@ export async function runDirectRepair(
         ids: verify.newlyFailing ?? [],
         truncated: verify.newlyFailingTruncated === true,
         ...(verify.tierRed === undefined ? {} : { tierRed: verify.tierRed }),
+        weakened: { files: verify.projectRoster?.baseVersionRed ?? [], base: ctx.run.baseSha },
         reason: verify.reason,
         ...projectProtected(cfg.protectedPaths),
       }),

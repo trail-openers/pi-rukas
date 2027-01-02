@@ -398,6 +398,7 @@ export async function runDirectAttempt(
           ids,
           truncated: verify.newlyFailingTruncated === true,
           ...(verify.tierRed === undefined ? {} : { tierRed: verify.tierRed }),
+          weakened: { files: verify.projectRoster?.baseVersionRed ?? [], base: ctx.run.baseSha },
           reason: verify.reason,
           ...guard,
         }),
