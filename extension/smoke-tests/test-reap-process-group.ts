@@ -38,7 +38,7 @@ function assertSessionScan(pid: number, label: string): void {
     args.includes("-s") && args.includes(String(pid)),
     `${label}: ps selects the child session`,
   );
-  assert(!args.includes("-e") && !args.includes("-eo"), `${label}: ps does not list every process`);
+  assert(args.includes("-e") && !args.includes("-eo"), `${label}: ps includes detached processes`);
 }
 
 function cleanup(child: ReturnType<typeof spawn>): void {

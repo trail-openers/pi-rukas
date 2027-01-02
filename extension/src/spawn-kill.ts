@@ -314,7 +314,7 @@ function groupAlive(pid: number): boolean {
  */
 function sessionPids(pid: number): number[] {
   try {
-    const out = execFileSync("ps", ["-s", String(pid), "-o", "pid=,sid=,stat="], {
+    const out = execFileSync("ps", ["-e", "-s", String(pid), "-o", "pid=,sid=,stat="], {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
       timeout: 5_000,
