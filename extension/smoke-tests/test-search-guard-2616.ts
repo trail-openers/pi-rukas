@@ -34,6 +34,7 @@ for (const dir of [
   state,
   outside,
   path.join(base, "agent", "review-state"),
+  path.join(base, "agent", "ensemble-runs"),
   path.join(home, ".cache", "codebase-memory-mcp"),
 ]) {
   mkdirSync(dir, { recursive: true });
@@ -283,7 +284,9 @@ try {
     for (const [name, overrides, command] of [
       ["runs", { PI_ENSEMBLE_RUNS_DIR: state }, `find ${state} -name x`],
       ["agent", { PI_AGENT_DIR: path.join(base, "agent") }, `find ${path.join(base, "agent", "review-state")} -name x`],
+      ["agent runs", { PI_AGENT_DIR: path.join(base, "agent") }, `find ${path.join(base, "agent", "ensemble-runs")} -name x`],
       ["coding agent", { PI_CODING_AGENT_DIR: path.join(base, "agent") }, `du -sh ${path.join(base, "agent", "review-state")}`],
+      ["coding agent runs", { PI_CODING_AGENT_DIR: path.join(base, "agent") }, `du -sh ${path.join(base, "agent", "ensemble-runs")}`],
       ["ensemble", { PI_ENSEMBLE_DIR: state }, `tree ${state}`],
       ["memory", { VIPUNE_DB_PATH: path.join(state, "memories.db") }, `grep -r x ${state}`],
       ["code index", {}, `find ${path.join(home, ".cache", "codebase-memory-mcp")} -name x`],

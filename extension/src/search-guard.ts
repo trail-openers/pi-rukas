@@ -101,7 +101,11 @@ function stateTrees(env: NodeJS.ProcessEnv, cwd: string): string[] {
     add(path.join(home, ".cache", "codebase-memory-mcp"));
   }
   for (const agent of [env.PI_AGENT_DIR, env.PI_CODING_AGENT_DIR]) {
-    if (agent !== undefined && agent !== "") add(path.join(absolute(agent, cwd), "review-state"));
+    if (agent !== undefined && agent !== "") {
+      const root = absolute(agent, cwd);
+      add(path.join(root, "ensemble-runs"));
+      add(path.join(root, "review-state"));
+    }
   }
   add(env.PI_ENSEMBLE_RUNS_DIR);
   add(env.PI_ENSEMBLE_DIR);
