@@ -1,13 +1,12 @@
 #!/usr/bin/env bun
 /**
- * Lens prompts and the branch read: a lens child reads the BRANCH version of a
- * changed file through `readFileAtBranch`, never through its detached cwd, and
- * every lens is told that opening a file yields the pre-change copy.
+ * Lens prompts and the branch read: `readFileAtBranch` returns the BRANCH
+ * version of a changed file even when the on-disk control checkout is at the
+ * base. The pure lens prompt does not claim a checkout commit; reviewer
+ * isolation adds that note only after it opens a tree at the reviewed head.
  *
- * The reviewed diff is built from `origin/<base>..origin/<branch>`, but the
- * lens children run with `cwd` set to a worktree detached at `baseSha`. The
- * first block builds a REAL git repo in that configuration and asserts the
- * branch read returns the change the on-disk copy lacks.
+ * The first block builds a REAL git repo and asserts the branch read returns
+ * the change the on-disk control copy lacks.
  *
  * The blocking BAR is a separate concern with its own suite — `test-review-bar.ts`
  * (split out for AGENTS.md §12's file-size limit).
@@ -70,12 +69,12 @@ const LENS_SECURITY = EVIDENCE_ROSTER.find((e) => e.name === "SECURITY")!;
     repo,
   );
 
-  // Now put the repo back at base — this is the state a lens child's cwd is in.
+  // Keep an on-disk base control for the branch-read canary below.
   await sh(`git checkout -q ${baseSha}`, repo);
   const onDisk = await fs.readFile(path.join(repo, "docs/deployment.md"), "utf8");
   assert(
     onDisk === BASE && !onDisk.includes("no timeout at all"),
-    "canary: the filesystem a reviewer would read is the BASE version — the change is not there",
+    "canary: the on-disk control is the BASE version — the change is not there",
   );
 
   const atBranch = await readFileAtBranch(repo, "feature/x", "docs/deployment.md");
@@ -98,11 +97,11 @@ const LENS_SECURITY = EVIDENCE_ROSTER.find((e) => e.name === "SECURITY")!;
     "a ref that is not a plain name is rejected before it reaches the shell",
   );
 
-  // Every lens must be told its filesystem is stale.
+  // The pure prompt has no tree to inspect; isolation supplies the commit note.
   const prompt = lensPromptFor(LENS_SIMPLE, diff, "ctx", undefined, EVIDENCE_ROSTER);
   assert(
-    /working directory is NOT the branch/i.test(prompt) && /base commit/.test(prompt),
-    "every lens is warned that opening a file yields the pre-change version",
+    /## Your working directory/i.test(prompt) && !/base commit|NOT the branch/i.test(prompt),
+    "every lens prompt leaves the working-directory commit to the reviewer-tree note",
   );
 }
 

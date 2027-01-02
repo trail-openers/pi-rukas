@@ -67,7 +67,7 @@ for (const [re, what] of [
   // appended over it (test-lens-evidence.ts pins that sentence as the final line).
   const last = [...withBody.split("\n").reverse()].find((l) => l.trim() !== "") ?? "";
   assert(/^After writing your summary, STOP/.test(last), "#2127 brief: the terminal STOP sentence is still the last line");
-  const headingAt = withBody.indexOf("## Your working directory is NOT the branch");
+  const headingAt = withBody.indexOf("## Your working directory");
   const at = withBody.search(/read each (touched|changed) file at most once/i);
   assert(
     headingAt >= 0 && at >= 0 && at < withBody.indexOf("## How to report findings"),
@@ -77,7 +77,7 @@ for (const [re, what] of [
 
 // R5: nothing the existing suites pin was disturbed.
 assert(
-  plain.includes("## Your working directory is NOT the branch") &&
+  plain.includes("## Your working directory") &&
     plain.includes("## How to report findings") &&
     plain.includes("## Stay in the review lane"),
   "R5: the pre-existing headings are all still present",

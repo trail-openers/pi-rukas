@@ -90,7 +90,7 @@ try {
 
   const cleanChild = async (childOpts: {
     lens: { name: string };
-    opts: { diff: string; cwd?: string };
+    opts: { diff: string; cwd?: string; reviewedHeadSha?: string };
   }) => ({
     lens: childOpts.lens.name,
     ok: true,
@@ -154,6 +154,7 @@ try {
   for (const cwd of [linked, main]) {
     const received: string[] = [];
     const receivedCwds: Array<string | undefined> = [];
+    const receivedHeadShas: Array<string | undefined> = [];
     let write: Promise<unknown> | undefined;
     const result = await runLensReview({
       base,
@@ -163,6 +164,7 @@ try {
       lensChildFn: async (childOpts) => {
         received.push(childOpts.opts.diff);
         receivedCwds.push(childOpts.opts.cwd);
+        receivedHeadShas.push(childOpts.opts.reviewedHeadSha);
         return cleanChild(childOpts);
       },
       onLedgerWrite: (w) => {
@@ -174,6 +176,10 @@ try {
     assert(
       receivedCwds.length > 0 && receivedCwds.every((childCwd) => childCwd === cwd),
       `an explicit cwd stays caller-named for ${path.basename(cwd)}`,
+    );
+    assert(
+      receivedHeadShas.length > 0 && receivedHeadShas.every((sha) => sha === head),
+      `every lens receives the explicit reviewed head, not the cwd HEAD, from ${path.basename(cwd)}`,
     );
     eq(result.reviewedHead, head, `the head identity is resolved from ${path.basename(cwd)}`);
   }

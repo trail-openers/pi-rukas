@@ -261,7 +261,13 @@ export async function runLensChild(opts: {
       try {
         result = await spawnWithDirectProgress(
           { observer: runOpts.progress, identity: { role: slowRole, tag, runId } },
-          { role: "code-review-specialist", prompt, cwd: runOpts.cwd, lens: lens.name },
+          {
+            role: "code-review-specialist",
+            prompt,
+            cwd: runOpts.cwd,
+            lens: lens.name,
+            reviewedHeadSha: runOpts.reviewedHeadSha,
+          },
           {
             runId,
             tag,

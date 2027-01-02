@@ -39,7 +39,6 @@ import type { Finding, LensRunResult } from "./lens-review-types.ts";
 import { type RosterEntry, buildExpectedRoster } from "./lens-roster.ts";
 import { makeRunId } from "./spawn.ts";
 import { trace } from "./trace.ts";
-
 /**
  * Six-pass code review — one `code-review-specialist` child per lens, each pinned
  * to its lens-specific skill. Findings are synthesised by (path, line, title)
@@ -399,6 +398,7 @@ export async function runLensReview(opts: {
               cwd: childCwd,
               sessionRepoRoot: opts.sessionRepoRoot,
               diff: diff ?? "",
+              reviewedHeadSha: headSha,
               priorFindings,
               // The range the lenses may re-read the cut part of their diff
               // from, and the delta arm's orientation block (#2261). Only a
