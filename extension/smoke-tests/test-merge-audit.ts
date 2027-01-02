@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { FileIssueOpts, NormalizedIssue } from "../src/forge-types.ts";
 import { createVerbHost } from "../src/headless/host.ts";
@@ -355,6 +355,27 @@ const cleanDeps: MergeAuditSeams = {
     "--report",
   ]);
   assert(forge.created.length === before, "faults of a pause a person closed do not pause again");
+}
+
+// GitHub matches labels without regard to case; the audit must not discard a pause row.
+for (const [index, label] of ["merge-paused", "Merge-Paused", "MERGE-PAUSED"].entries()) {
+  const number = 700 + index;
+  const decision = await mergingPaused(new FakeForge([issue(number, [label])]));
+  assert(
+    decision.paused && decision.why.includes(`#${number}`),
+    `${label} pauses merging like merge-paused (${JSON.stringify(decision)})`,
+  );
+}
+
+// The merging manual names every spelling and says what an open ticket does.
+for (const manual of ["headless.md", "lean.md"]) {
+  const text = readFileSync(path.resolve(import.meta.dirname, "../../docs", manual), "utf8");
+  assert(
+    text.includes(
+      "open ticket labelled `merge-paused`, `Merge-Paused`, or `MERGE-PAUSED` pauses merging",
+    ),
+    `${manual} documents all pause-label spellings and their effect`,
+  );
 }
 
 // An unreadable forge fails closed, including an explicitly requested report.
