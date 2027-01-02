@@ -438,10 +438,11 @@ function parseCommand(
     (fromXargs && context.piped && context.previous?.producer ? context.previous.roots : undefined);
   if (roots.length === 0 && inherited !== undefined) roots = inherited;
   if (fromXargs && context.piped) {
-    if (context.pipeline?.unknown) return { parsed: false, calls: [] };
+    // A plain grep reads the files it is handed, like `cat`; only a walk of an unknown path is refused.
+    if (context.pipeline?.unknown && recursive) return { parsed: false, calls: [] };
     if (context.pipeline !== undefined) roots = [...roots, ...context.pipeline.roots];
   }
-  if (roots.length === 0 && context.piped && inherited === undefined && fromXargs) {
+  if (recursive && roots.length === 0 && context.piped && inherited === undefined && fromXargs) {
     return { parsed: false, calls: [] };
   }
   // xargs may supply paths on stdin; a no-path search still uses the simple

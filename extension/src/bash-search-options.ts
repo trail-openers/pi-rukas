@@ -158,7 +158,6 @@ const LONG_FLAGS: Record<string, ReadonlySet<string>> = {
     "--pcre2",
     "--column",
     "--trim",
-    "--pretty",
     "--no-line-number",
     "--line-buffered",
     "--hidden",
