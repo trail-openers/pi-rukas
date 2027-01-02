@@ -443,24 +443,16 @@ export async function checksRedReason(
     // composition calls UNKNOWN is waited whether or not this poll has seen that word before.
     // A DIRTY composition is NOT waited: the forge has already answered, and waiting on an answer that
     // cannot change turns a verdict into an expired wait — a handback where a red was due.
-    const glDecided = gitlab && read.mergeStateStatus === "DIRTY";
-    const githubUnsettled =
-      !gitlab && (read.mergeStateStatus === "UNSTABLE" || read.mergeStateStatus === "UNKNOWN");
-    if (
-      waiting.length > 0 ||
-      (gitlab && read.mergeStateStatus !== "CLEAN" && !glDecided) ||
-      githubUnsettled
-    ) {
-      // The reason must name what is being waited on. When only the readiness is
-      // undecided there is no pending row to list, and a reason quoting nothing
-      // leaves an operator with a handback and nothing to act on. The quoted
-      // value is the one the operator can look up: the
-      // `detailed_merge_status` the composition read, not the readiness word it
-      // mapped it to.
+    const unsettled = gitlab
+      ? !["CLEAN", "DIRTY"].includes(read.mergeStateStatus ?? "")
+      : ["UNSTABLE", "UNKNOWN"].includes(read.mergeStateStatus ?? "");
+    if (waiting.length > 0 || unsettled) {
+      // The reason names what is waited on, also when no row is pending. The quoted value is the one the
+      // operator can look up: GitLab's `detailed_merge_status`, not the readiness word it was mapped to.
       const why =
         waiting.length > 0
           ? waiting.join(", ")
-          : githubUnsettled
+          : !gitlab
             ? `mergeStateStatus is ${read.mergeStateStatus}: no check explains it`
             : `readiness ${read.status ?? read.mergeStateStatus}${
                 read.detail === undefined || read.detail === "" ? "" : ` (${read.detail})`
@@ -475,7 +467,7 @@ export async function checksRedReason(
         );
       if (deps.now() - start >= waitMs)
         throw new VerifyInfraError(
-          githubUnsettled && waiting.length === 0
+          !gitlab && waiting.length === 0
             ? `${why} after ${Math.round(waitMs / 60_000)} min`
             : `CI checks still pending after ${Math.round(waitMs / 60_000)} min: ${why}`,
         );
