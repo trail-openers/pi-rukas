@@ -315,6 +315,51 @@ assert(
   );
 }
 
+// ── Cells' test files have a bounded parallel width ───────────────────────
+{
+  let active = 0;
+  let widest = 0;
+  const result = await runAttemptFiles(
+    Array.from({ length: 12 }, (_, i) => `tests/${String(i)}.test`),
+    async () => {
+      active++;
+      widest = Math.max(widest, active);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      active--;
+      return { kind: "green", cmd: "runner", detail: "green" };
+    },
+    () => {},
+  );
+  assert(
+    result === "pass" && widest > 1 && widest <= 4,
+    `test files run in parallel with a bounded width (widest ${String(widest)})`,
+  );
+}
+
+// ── A failed file does not strand its siblings ─────────────────────────────
+{
+  let slowFinished = false;
+  let rejected = false;
+  try {
+    await runAttemptFiles(
+      ["bad.test", "slow.test"],
+      async (file) => {
+        if (file === "bad.test") throw new Error("boom");
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        slowFinished = true;
+        return { kind: "green", cmd: "runner", detail: "green" };
+      },
+      () => {},
+    );
+  } catch {
+    rejected = true;
+  }
+  assert(
+    rejected && slowFinished,
+    `a rejected file run waits for the other file tasks (rejected ${String(rejected)}, slow finished ${String(slowFinished)})`,
+  );
+}
+
 // ── Cleanup continues after a refusal ──────────────────────────────────────
 {
   const removed: string[] = [];

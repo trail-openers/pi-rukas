@@ -149,6 +149,35 @@ export async function openScratch(
   return true;
 }
 
+/**
+ * Make one ordinary, provisioned local clone for a caller that will copy it into isolated cells.
+ * Unlike `openScratch`, this does not add a worktree: the clone itself is the reusable template.
+ */
+export async function openScratchClone(
+  deps: Pick<ReviewDeps, "exec">,
+  from: string,
+  dir: string,
+  ref: string,
+  setupRoot: string = from,
+): Promise<boolean> {
+  closeScratch(dir);
+  const steps: [string, string[]][] = [
+    [from, ["clone", "-q", "--shared", "--no-checkout", from, dir]],
+    [dir, ["checkout", "-q", "--detach", ref]],
+    [dir, ["remote", "remove", "origin"]],
+  ];
+  for (const [cwd, argv] of steps)
+    if ((await gitQuiet(deps.exec, cwd, argv)) === undefined) {
+      traceWarn(`scratch clone: git ${argv[0] ?? ""} failed at ${ref}`);
+      return false;
+    }
+  const links = await linkShareableDeps(deps.exec, setupRoot, dir);
+  const setup = await provisionWorktree(deps.exec, setupRoot, dir);
+  for (const { problem } of [links, setup])
+    if (problem !== undefined) traceWarn(`scratch clone: ${problem}`);
+  return true;
+}
+
 /** Remove a scratch tree and its private clone; neither is registered anywhere else. */
 export function closeScratch(dir: string): void {
   rmSync(dir, { recursive: true, force: true });

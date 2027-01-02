@@ -20,6 +20,10 @@ import { type HostInput, flag, input, ms } from "./entry.ts";
 
 /** The lean switches, in the list's order. */
 export const HEADLESS_INPUTS_LEAN: readonly HostInput[] = [
+  // The attempts cross-check's whole wall, including provisioning and queued cells. Absent, `0`
+  // or an unreadable value keeps the 10-minute default rather than removing the bound. The reader
+  // is `crossCheckWallMs` in lean-direct-attempts-cross.ts.
+  ms("LEAN_ATTEMPTS_CROSS_CHECK_WALL_MS", 600_000),
   // The baseline tier probe's base checkout runs the project's `.pi/worktree-setup`; only the
   // literal `0` restores symlinked-deps-only provisioning. The reader is
   // `leanBaselineBaseSetupEnabled` in lean/baseline-base-setup-switch.ts.
