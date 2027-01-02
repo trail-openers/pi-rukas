@@ -310,7 +310,9 @@ function gitSection(raw: string): string | null {
   const name = match?.[1];
   if (name === undefined) return null;
   const subsection = match?.[2];
-  return subsection === undefined ? name : `${name}.${subsection.replace(/\\(.)/g, "$1")}`;
+  return subsection === undefined
+    ? name
+    : `${name}.${subsection.replace(/\\(.)/g, (_match, escaped: string) => escaped)}`;
 }
 
 function gitValueIsValid(raw: string): boolean {
