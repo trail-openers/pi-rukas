@@ -4611,3 +4611,11 @@ the issue's first comment: it is the complete drafted text, and the body's point
 same label applies to a drafted example that quotes the block format. Source:
 `extension/src/lean/spec.ts` and `extension/src/plan-body-budget.ts`; pinned by
 `extension/smoke-tests/test-plan-overflow-spec-fence.ts`.
+
+### A /plan filing is skipped for a home path in public text
+
+**Symptom:** the plan report says `Not filed (by policy): home-path-in-public-text`, and headless `plan` returns `status: "policy-skip"` with the same failure reason. Nothing was cached or filed.
+
+**Cause:** investigator prose, the title, or a home-derived code-index project name still contains the operator's home after the /plan body scrub. Literal and realpath spellings become `<home>`, `<repo>`, or `<git common dir>`; dashed index names are scrubbed only at standalone flanks. A residual literal, realpath, or dashed spelling fails closed. Provenance marker values and issue labels are never rewritten; a home spelling in either also refuses. A visible provenance line that would need a placeholder rewrite is refused too, because its validator forbids angle brackets and the scrubbed form must remain cache- and digest-valid. Hash-bound `pi-original` blocks are likewise never rewritten: a path that would alter one refuses instead of invalidating its hash.
+
+**Fix:** remove the host-specific spelling from the investigator text or protected filing data, then run the plan again. The refusal detail is deliberately path-free. This scrub runs for public and private targets and regardless of `PI_ENSEMBLE_PUBLIC_HYGIENE=0`; that hatch only controls the /work publish seam. The forge's own public-text check remains the last line of defence.

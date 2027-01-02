@@ -142,6 +142,20 @@ export async function repoIdentityAt(dir: string): Promise<RepoIdentity | undefi
   }
 }
 
+/** The absolute git common dir, or undefined when git cannot answer. */
+export async function resolvePlanGitCommonDir(repoRoot: string): Promise<string | undefined> {
+  try {
+    const { stdout } = await execFileP(
+      "git",
+      ["-C", repoRoot, "rev-parse", "--path-format=absolute", "--git-common-dir"],
+      { timeout: 10_000 },
+    );
+    return stdout.trim() || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** A candidate clone: a directory and, when git answered, the identity it clones. */
 export interface RepositoryClone {
   dir: string;

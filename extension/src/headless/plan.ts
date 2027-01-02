@@ -221,6 +221,8 @@ export function planExit(r: PlanResult, dryRun: boolean): { exitCode: number; st
   if (reason === "needs-clarification" || reason === "stub-title")
     return { exitCode: EXIT.clarification, status: reason };
   if (reason === "duplicate-risk") return { exitCode: EXIT.handoff, status: reason };
+  if (reason === "home-path-in-public-text")
+    return { exitCode: EXIT.refused, status: "policy-skip" };
   // #2940: an issue EXISTS and only the overflow comment is missing. Its own exit
   // status, not "failed": a caller that retried on a failure would file a second
   // issue, which is the exact harm the distinct outcome exists to prevent.

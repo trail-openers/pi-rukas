@@ -27,7 +27,7 @@
 import { dispatchCore } from "./dispatch.ts";
 import type { PlanBase } from "./plan-base-tree.ts";
 import { type PlanChildDuration, replayedPlanChildDurations } from "./plan-child-timing.ts";
-import { confirmVerbatim, heldForReview, settlePlanCache } from "./plan-confirm.ts";
+import { confirmVerbatim } from "./plan-confirm.ts";
 import { planAngleDisclosure } from "./plan-degraded.ts";
 import { codeIdentifiersIn, mechanicalInventory } from "./plan-draft.ts";
 import { cacheLineage, openRunCache, unresolvedBaseConfirm } from "./plan-driver-cache.ts";
@@ -37,7 +37,8 @@ import {
   type PlanPipelineRunOptions,
   runPlanPipelineTimed,
 } from "./plan-driver-entry.ts";
-import { assembleFinalBody, proseRefusedHalt as refusal } from "./plan-driver-final-body.ts";
+import { assembleFinalPlanBody } from "./plan-driver-final-body.ts";
+import { finalizePlanRun } from "./plan-driver-finalize.ts";
 import { gapGateApplies, phase4GapGate } from "./plan-driver-gate.ts";
 import { allAnglesFailedHalt, haltResult, phaseTimer } from "./plan-driver-halt.ts";
 import { phase3Draft } from "./plan-driver-phase3.ts";
@@ -47,14 +48,12 @@ import {
   needsClarificationHalt,
 } from "./plan-driver-phases.ts";
 import { correctiveRedraft } from "./plan-driver-redraft.ts";
-import { buildFinalPlanResult } from "./plan-driver-result.ts";
 import { getPlanDispatchOverride, getPlanStatFnOverride } from "./plan-driver-seams.ts";
 import { validatePhase3Draft } from "./plan-driver-validate.ts";
 import {
   compactedDisclosure,
   finalizeDroppedDisclosure,
   neverClaimDisclosureSection,
-  tracePlanRun,
 } from "./plan-dropped-artifact.ts";
 import { loadPlanImages, planImageLinksSection, withPlanImages } from "./plan-images.ts";
 import {
@@ -64,11 +63,10 @@ import {
   runInvestigation,
 } from "./plan-investigate.ts";
 import { readInvestigationCache } from "./plan-investigation-cache.ts";
-import { phase5FilingFailure } from "./plan-phase5.ts";
 import { precheckDescriptor } from "./plan-precheck.ts";
 import { assemblePriorContext } from "./plan-prior-context-assembly.ts";
 import { withProvenance } from "./plan-provenance.ts";
-import { planTargetFacts } from "./plan-target.ts";
+import { planTargetFacts, resolvePlanGitCommonDir } from "./plan-target.ts";
 import {
   type PlanDriverInput,
   type PlanGap,
@@ -168,6 +166,8 @@ async function runPipelineOn(
   // A dry run never reads the cache: it is the thing being confirmed. The gap
   // gate is ALWAYS re-run, seeded with the prior dry run's gaps as settled.
   // #1043 — an identical confirm of a fileable dry run files its reviewed spec.
+  const gitCommonDir =
+    input.reviewedDigest === undefined ? undefined : await resolvePlanGitCommonDir(repoRoot);
   const confirmed = await confirmVerbatim(
     gitState,
     cacheInputs,
@@ -175,6 +175,8 @@ async function runPipelineOn(
     repoRoot,
     finishTimings,
     targetIdentity,
+    gitCommonDir,
+    [repoRoot, base.readRoot],
   );
   if (confirmed.result) return confirmed.result;
   // A filing run reuses a confirmed dry run's inventory + barrier in the expiry.
@@ -390,7 +392,8 @@ async function runPipelineOn(
   const dl = await finalizeDroppedDisclosure({ repoRoot, descriptor, type, openPoints });
   if (dl.omitted) body = dl.repoint(body);
   // The filed/shown body, at its ONE home (plan-gap-disclosure.ts; §12 seam); a refused prose halts.
-  const finalBody = assembleFinalBody({
+  const finalGitCommonDir = gitCommonDir ?? (await resolvePlanGitCommonDir(repoRoot));
+  const finalAssembly = assembleFinalPlanBody({
     body,
     residual: residualForDisclosure,
     openPoints,
@@ -402,87 +405,50 @@ async function runPipelineOn(
     piSpec: { type, title },
     template: input.template,
     original: input.original,
-  });
-  if (typeof finalBody !== "string")
-    return refusal(finalBody.refused, type, title, priorContext, finishTimings(), angleDisclosure);
-
-  const resolvedGaps = gateRan ? gaps : [];
-  const held = heldForReview(input, confirmed.missReason, title, finalBody, targetIdentity);
-  const asDryRun = dryRun || !!held;
-
-  // Phase 5 — file (unless dryRun OR the cap routed to surface). D2: the cap-routing to
-  // "surface" (a CRITICAL remains — the CRITICAL-only terminal rule, #664 transposed)
-  // does NOT file. D7: the filing failure is DISCRIMINATED and carried on the result, and
-  // the operator-visible text (plan-tool.ts) surfaces the reason including the forge
-  // stderr without requiring PI_ENSEMBLE_DEBUG. Cap-skip and filing: plan-phase5.ts.
-  const { issueUrl, issueNumber, filingFailure, keptSpec } = await phase5FilingFailure({
-    capReason,
-    dryRun: asDryRun,
     title,
-    descriptor,
-    finalBody,
-    context,
-    originalSha256: input.original?.sha256,
-    repoRoot,
-    rawUnparsedHead,
     labels: input.labels,
-    timed,
+    hygiene: { repoRoot, repoRoots: [repoRoot, base.readRoot], gitCommonDir: finalGitCommonDir },
+    type,
+    priorContext,
+    timings: finishTimings(),
+    angleDisclosure,
+    childDurations: opts.childDurations,
   });
+  if ("result" in finalAssembly) return finalAssembly.result;
+  const finalBody = finalAssembly.body;
+  title = finalAssembly.title;
 
-  // #1043: every dry run that reached the end is cached with its reviewed spec
-  // (the earlier "successful dry run only" rule was superseded); a filed run
-  // consumes the entry (plan-confirm.ts settlePlanCache). #1854: the entry also
-  // records the repository it was reviewed FOR, so a confirm aimed at another one
-  // is named as such instead of surfacing as an opaque digest mismatch.
-  await settlePlanCache(gitState, cacheInputs, {
-    dryRun: asDryRun,
-    issueUrl,
-    filingFailure,
-    inventory: inv,
-    barrier,
-    gaps: resolvedGaps,
-    title,
-    spec: finalBody,
-    priorContext: inventoryContext.slice(0, 15),
-    ...angleDisclosure,
-    // #1377: the reviewed entry records what the filing would send beyond the
-    // body, so the verbatim confirm files the same labels and provenance.
-    labels: input.labels,
-    provenance: input.provenance,
-    target: targetIdentity,
-  });
-
-  // #633: angles AND how many produced structured items (plan-dropped-artifact.ts).
-  tracePlanRun({ type, findings, gaps, issueUrl, dryRun: !!dryRun, capReason });
-
-  return buildFinalPlanResult({
+  return finalizePlanRun({
+    input,
     type,
     title,
-    spec: finalBody,
-    gaps: resolvedGaps,
-    priorContext: inventoryContext.slice(0, 15),
-    issueUrl,
+    finalBody,
+    descriptor,
+    context,
+    repoRoot,
+    repoRoots: [repoRoot, base.readRoot],
+    gitCommonDir: finalGitCommonDir,
+    rawUnparsedHead,
+    timed,
+    finishTimings,
+    gitState,
+    cacheInputs,
+    inv,
+    barrier,
+    gateRan,
+    gaps,
+    findings,
     capHit,
     capReason,
     residualForDisclosure,
-    filingFailure,
-    ...angleDisclosure,
+    priorContext: inventoryContext,
+    angleDisclosure,
     compacted,
-    issueNumber,
-    // #2940: the kept spec is named by the report whatever the create did.
-    keptSpec,
-    // #1854: the destination + the digest inputs (plan-driver-result.ts).
-    targetIdentity,
-    labels: input.labels,
-    provenance: input.provenance,
-    template: input.template?.sha256,
-    original: input.original?.sha256,
-    asDryRun,
-    // #1383: the durable full dropped list, so plan-tool.ts names real bytes.
     droppedListFile: dl.file,
-    investigationReused: reused ? { ageMs: reused.ageMs } : undefined,
-    reviewedSpecChanged: held,
-    timings: finishTimings(),
+    targetIdentity,
+    dryRun,
+    missReason: confirmed.missReason,
+    reused: reused ? { ageMs: reused.ageMs } : undefined,
   });
 }
 

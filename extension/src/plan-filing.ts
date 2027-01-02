@@ -121,6 +121,7 @@ export interface FilingFailure {
     | "label-missing"
     | "label-list-unreadable"
     | "stub-title"
+    | "home-path-in-public-text"
     | "cancelled";
   detail?: string;
   /** The issue that exists despite the failure, when one does. */

@@ -233,6 +233,143 @@ export function normaliseDriverPublishPaths(
   );
 }
 
+/** Paths and filesystem seams for the /plan public-body scrub. */
+export interface PlanPublicTextOptions {
+  repoRoot?: string;
+  /** Additional checkouts read by the run, such as the plan-base worktree. */
+  repoRoots?: readonly string[];
+  gitCommonDir?: string;
+  homeDir?: string;
+  realpath?: (dir: string) => string;
+}
+
+export interface PlanPublicTextResult {
+  text: string;
+  rewritten: boolean;
+}
+
+interface PlanRoot {
+  dir: string;
+  placeholder: string;
+  dashed: boolean;
+}
+
+/** Realpath-aware absolute spellings, longest first within one root. */
+function planSpellings(dir: string | undefined, realpath: (dir: string) => string): string[] {
+  return isUsableRoot(dir) ? spellings([dir, ...realpathsOf(dir, realpath)]) : [];
+}
+
+/** The two spellings used by code-index project names: with and without the leading dash. */
+function dashedSpellings(dir: string): string[] {
+  const dashed = withoutSeparator(dir).replaceAll("/", "-");
+  return [...new Set([dashed, dashed.replace(/^-+/, "")])].filter((s) => s.length > 1);
+}
+
+/** All literal, realpath and home-derived dashed roots, longest first across categories. */
+function planRoots(opts: PlanPublicTextOptions): PlanRoot[] {
+  const realpath = opts.realpath ?? realpathOf;
+  const homes = planSpellings(opts.homeDir ?? homeFromEnv(), realpath);
+  const repoDirs = [opts.repoRoot, ...(opts.repoRoots ?? [])].filter(isUsableRoot);
+  const roots: PlanRoot[] = [
+    ...repoDirs
+      .flatMap((dir) => planSpellings(dir, realpath))
+      .map((dir) => ({
+        dir,
+        placeholder: "<repo>",
+        dashed: false,
+      })),
+    ...planSpellings(opts.gitCommonDir, realpath).map((dir) => ({
+      dir,
+      placeholder: "<git common dir>",
+      dashed: false,
+    })),
+    ...homes.map((dir) => ({
+      dir,
+      placeholder: "<home>",
+      dashed: false,
+    })),
+  ];
+  const candidates: PlanRoot[] = [];
+  for (const root of roots) {
+    candidates.push(root);
+    if (homes.some((home) => root.dir === home || root.dir.startsWith(`${home}/`))) {
+      for (const dir of dashedSpellings(root.dir)) candidates.push({ ...root, dir, dashed: true });
+    }
+  }
+  const seen = new Set<string>();
+  return candidates
+    .filter((root) => {
+      const key = `${root.dir}\0${root.placeholder}\0${root.dashed}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    })
+    .sort((a, b) => b.dir.length - a.dir.length);
+}
+
+const DASHED_NAME_CHAR = /[A-Za-z0-9_-]/;
+
+/** Dashed index names use a deliberately narrower flank class than absolute paths. */
+function isDashedStandalone(text: string, start: number, end: number): boolean {
+  const before = start === 0 ? undefined : text[start - 1];
+  const after = text[end];
+  return (
+    (before === undefined || !DASHED_NAME_CHAR.test(before)) &&
+    (after === undefined || !DASHED_NAME_CHAR.test(after))
+  );
+}
+
+/** Replace dashed roots only at standalone flanks, never inside a longer sibling name. */
+function replaceDashedRoot(text: string, root: string, placeholder: string): string {
+  if (root === "" || !text.includes(root)) return text;
+  let out = "";
+  let from = 0;
+  let cursor = text.indexOf(root, from);
+  while (cursor >= 0) {
+    if (isDashedStandalone(text, cursor, cursor + root.length)) {
+      out += text.slice(from, cursor) + placeholder;
+      from = cursor + root.length;
+    } else {
+      out += text.slice(from, cursor + root.length);
+      from = cursor + root.length;
+    }
+    cursor = text.indexOf(root, from);
+  }
+  return out + text.slice(from);
+}
+
+/**
+ * Scrub one /plan body or title. Unlike the /work fold, this always uses
+ * `<home>` (never `~`) and also recognises home-derived dashed index names.
+ */
+export function scrubPlanPublicText(
+  text: string,
+  opts: PlanPublicTextOptions,
+): PlanPublicTextResult {
+  if (text === "") return { text, rewritten: false };
+  const spans = markers(text);
+  const masked = maskMarkers(text, spans);
+  if (masked === undefined) return { text, rewritten: false };
+  let out = masked;
+  for (const root of planRoots(opts)) {
+    out = root.dashed
+      ? replaceDashedRoot(out, root.dir, root.placeholder)
+      : replaceRoot(out, root.dir, root.placeholder);
+  }
+  const restored = unmaskMarkers(out, spans);
+  if (restored === undefined) return { text, rewritten: false };
+  return { text: restored, rewritten: restored !== text };
+}
+
+/** Plain-substring residual detection for every literal, realpath and dashed home spelling. */
+export function hasPlanHomePath(text: string, opts: PlanPublicTextOptions): boolean {
+  const realpath = opts.realpath ?? realpathOf;
+  const homes = planSpellings(opts.homeDir ?? homeFromEnv(), realpath);
+  return homes.some((home) =>
+    [home, ...dashedSpellings(home)].some((spelling) => text.includes(spelling)),
+  );
+}
+
 /** A root this rewrite can act on: a string, non-empty after trimming. */
 function isUsableRoot(dir: unknown): dir is string {
   return typeof dir === "string" && dir.trim() !== "";
