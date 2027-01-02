@@ -291,7 +291,7 @@ export const MARKER_CONTRACTS: readonly MarkerContract[] = [
   {
     token: "Required report sections",
     values: "caller-named top-level `## <name>` headings followed by content",
-    consumer: "required-outputs.ts",
+    consumer: "required-output-contract.ts",
     onAbsence:
       "a declared section that is absent or empty makes the dispatch result incomplete and names the item; fenced, indented, quoted, bulleted and table lookalikes do not count",
   },

@@ -1,4 +1,3 @@
-import path from "node:path";
 import { execWithSignal } from "./exec-cancel.ts";
 import { runAttempts } from "./lean-direct-attempts-step.ts";
 import { DIRECT_FELL_KILLED, combinedSignal, directKilled } from "./lean-direct-cancel.ts";
@@ -14,6 +13,7 @@ import { takenBackCollector } from "./lean-direct-taken-back.ts";
 import type { DirectCtx, DirectVerdict } from "./lean-direct-types.ts";
 import { directVerifyDeps, directVerifyOutcome } from "./lean-direct-verify.ts";
 import type { DirectVerify } from "./lean-direct-verify.ts";
+import { directWriteFence } from "./lean-direct-write-fence.ts";
 import { type TicketReviewRecord, reviewDirect } from "./lean-ticket-review.ts";
 /**
  * lean-direct-step — the `direct` step: a first developer child, a finisher, one fold, one telemetry gate.
@@ -44,8 +44,8 @@ import { VerifyInfraError } from "./lean/verify-types.ts";
 import { finalizeRequiredOutputs, requiredOutputReask } from "./required-outputs.ts";
 import { tighterBound } from "./spawn-child-bound.ts";
 import { trace, traceWarn } from "./trace.ts";
-import type { WriteFence } from "./write-fence-contract.ts";
 
+export { directWriteFence };
 export { DIRECT_FELL_KILLED };
 export type { DirectCtx, DirectVerdict } from "./lean-direct-types.ts";
 export type { DirectConfig, DirectStepDeps } from "./lean-direct-deps.ts";
@@ -71,17 +71,6 @@ export const DIRECT_GATE_FIX_ROUNDS = 1;
  * time the finisher needs, and the finisher would never run.
  */
 export const FIRST_CHILD_TIME_SHARE = 0.6;
-
-/** The direct seat's write fence: the same three paths the build seat gets, rooted at `wt`. */
-export function directWriteFence(wt: string, repoRoot: string, issue: number): WriteFence {
-  return {
-    root: wt,
-    repo: repoRoot,
-    // `<repoRoot>/tmp/lean-<issue>`: the worktree's parent is `.worktrees`, so one `..` from it is
-    // the repo root — the scratch dir the scratch hygiene convention names.
-    scratch: path.join(path.dirname(wt), "..", "tmp", `lean-${String(issue)}`),
-  };
-}
 
 /**
  * Run the direct attempt: the two children, the fold, the telemetry gate.
