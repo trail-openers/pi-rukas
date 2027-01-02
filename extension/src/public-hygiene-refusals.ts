@@ -47,6 +47,8 @@ export interface RefusalContext {
   target?: RepoTarget | string;
   /** Set when the target name itself matched the private check. */
   targetWithheld?: boolean;
+  /** Keep a safe host while withholding a slug the unreadable list cannot judge. */
+  targetSlugWithheld?: boolean;
   /** A safe, fixed reason when no repository slug could be resolved. */
   resolution?: string;
 }
@@ -66,6 +68,10 @@ export function refusalTargetName(context: RefusalContext): string {
     return "resolved target name withheld because it matched the private check";
   }
   const target = context.target;
+  if (context.targetSlugWithheld === true && target !== undefined && typeof target !== "string") {
+    const host = (target.host ?? "unknown host").replace(/[\r\n\t]/g, " ");
+    return `repository name withheld because the private denylist could not be read; host: ${host}`;
+  }
   if (typeof target === "string") return target;
   if (target === undefined) {
     return context.resolution === undefined
@@ -125,7 +131,25 @@ export function sanitizeRefusalContext(
     return { ...context, resolution: SAFE_TARGET_RESOLUTION };
   }
   const target = context.target;
-  if (target === undefined || context.targetWithheld === true) return context;
+  if (
+    target === undefined ||
+    context.targetWithheld === true ||
+    context.targetSlugWithheld === true
+  ) {
+    return context;
+  }
+  if (deny.state === "unreadable") {
+    if (typeof target === "string") {
+      return { ...context, target: undefined, targetWithheld: true };
+    }
+    const host =
+      target.host !== undefined && !privateName(target.host, deny)
+        ? target.host.replace(/[\r\n\t]/g, " ")
+        : undefined;
+    return host === undefined
+      ? { ...context, target: undefined, targetWithheld: true }
+      : { ...context, targetSlugWithheld: true };
+  }
   const names =
     typeof target === "string"
       ? [target, ...target.split(/\s+/).flatMap((part) => part.split("/"))]
@@ -143,7 +167,7 @@ export function sanitizeRefusalContext(
   // Judge the exact host/owner/repo spelling as well as the refusal spelling:
   // an anchored denylist entry can name one path segment without matching the
   // space-separated form used by an older sanitizer.
-  if (names.some((name) => privateName(name, deny))) {
+  if ([...names, refusalTargetName(context)].some((name) => privateName(name, deny))) {
     return { ...context, target: undefined, targetWithheld: true };
   }
   return context;

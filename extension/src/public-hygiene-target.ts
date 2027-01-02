@@ -94,6 +94,7 @@ function repoFlag(argv: readonly string[]): string | undefined {
     const w = argv[i] ?? "";
     if (w === "-R" || w === "--repo") return argv[i + 1];
     if (w.startsWith("--repo=")) return w.slice(7);
+    if (w.startsWith("-R=")) return w.slice(3);
   }
   return undefined;
 }
@@ -140,6 +141,7 @@ function ghNoun(argv: readonly string[]): string | undefined {
   let i = commandPrefixLength(stripped);
   const words = stripped;
   if (words[i] !== "gh") return undefined;
+  i += 1;
   // Skip gh's OWN global options, with one exception: `-R owner/repo` is the flag
   // this resolver exists to read, and skipping it with its value would make
   // `-R acme/private-backlog pr create …` resolve to the cwd repo — the exact

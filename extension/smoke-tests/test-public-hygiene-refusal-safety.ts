@@ -90,9 +90,66 @@ try {
       "the shared builder does not render raw resolution text",
     );
 
+    // A repository named by an endpoint or an attached short flag is the
+    // target, not the clone's origin. An inferred origin cannot exempt either.
+    writeFileSync(path.join(dir, "api-input.txt"), dirty, "utf8");
+    resetVisibilityCacheForTests();
+    const api = await inspectCommand(
+      "gh api repos/other/proj/issues --input=api-input.txt",
+      dir,
+      undefined,
+      deny,
+      { remoteUrl: async () => github, visibility: async () => true },
+    );
+    assert(api?.reason.includes("other/proj"), "the API endpoint repository is named");
+    assert(
+      api?.reason.includes("visibility could not be checked"),
+      "the endpoint does not inherit the origin's visibility",
+    );
+    resetVisibilityCacheForTests();
+    const attached = await inspectCommand(
+      `gh -R=other/proj pr create --body "${dirty}"`,
+      dir,
+      undefined,
+      deny,
+      { remoteUrl: async () => github, visibility: async () => true },
+    );
+    assert(attached?.reason.includes("other/proj"), "the -R= repository is named");
+    assert(
+      attached?.reason.includes("visibility could not be checked"),
+      "the attached flag does not inherit the origin's visibility",
+    );
+
+    // An unreadable list cannot judge a repository slug. Keep the safe host,
+    // but do not render the slug it could not check.
+    const secret = "secret-project";
+    const unreadableTarget = await inspectCommand(
+      'gh issue comment 1 --body "hello"',
+      dir,
+      undefined,
+      () => unreadable,
+      { remoteUrl: async () => `https://gitlab.example/group/${secret}.git` },
+    );
+    assert(unreadableTarget !== undefined, "an unreadable denylist refuses the publish");
+    assert(!unreadableTarget.reason.includes(secret), "the unreadable target slug is withheld");
+    assert(unreadableTarget.reason.includes("gitlab.example"), "the safe host remains useful");
+
+    // Provenance is target text too: a denylist term such as "origin" must not
+    // leak through the words describing where the target came from.
+    const originDeny = { state: "ok", entries: parseDenylist("origin\n") } as const;
+    const origin = await inspectCommand(
+      'gh issue comment 1 --body "origin"',
+      dir,
+      undefined,
+      () => originDeny,
+      { remoteUrl: async () => gitlab },
+    );
+    assert(origin !== undefined, "the dirty issue comment is refused");
+    assert(!origin.reason.includes("origin"), "target provenance does not print the matched term");
+
     // An unseen GitHub publish uses the actual lookup: confirmed public keeps
     // the legacy wording, while a failed lookup discloses unknown visibility.
-    const unseenCommand = "gh api repos/acme/widget/user -F foo=bar";
+    const unseenCommand = "gh api https://github.com/repos/acme/widget/user -F foo=bar";
     resetVisibilityCacheForTests();
     const unseenPublic = await inspectCommand(unseenCommand, dir, undefined, deny, {
       remoteUrl: async () => github,
