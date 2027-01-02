@@ -24,6 +24,18 @@ export type SeamLocator = (source: {
   text: string;
 }) => { production: boolean; importsSeam: boolean };
 
+/**
+ * Match a seam reference only in a value declaration. Type-only imports and
+ * re-exports are removed first, including multiline declarations, without
+ * consuming the following declaration. Named binding lists stay opaque so
+ * reserved names such as `import as` do not look like new declarations.
+ */
+export function hasRuntimeSeamReference(text: string, reference: RegExp): boolean {
+  const typeOnlyDeclaration =
+    /\b(?:import|export)\s+type\b(?:\{[^}]*\}|(?!\b(?:import|export)\b)[\s\S])*?from\s*["'][^"']+["']\s*;?/g;
+  return reference.test(text.replace(typeOnlyDeclaration, " "));
+}
+
 export const SEAMS_CONTINUATION: import("./seams-registry.ts").Seam[] = [
   {
     // The continuation's cost row and bound: the pure seam the direct proof-review re-ask bills and
@@ -38,7 +50,7 @@ export const SEAMS_CONTINUATION: import("./seams-registry.ts").Seam[] = [
     },
     locate: (source: { name: string; text: string }) => ({
       production: source.name === "lean-direct-proof-review-reask.ts",
-      importsSeam: /from "\.\/fixer-truncation\.ts"/.test(source.text),
+      importsSeam: hasRuntimeSeamReference(source.text, /from "\.\/fixer-truncation\.ts"/),
     }),
   },
   {
@@ -72,7 +84,10 @@ export const SEAMS_CONTINUATION: import("./seams-registry.ts").Seam[] = [
       // The one file that imports this module as a VALUE — the others reach it for types only, so
       // a first subdirectory match would name a type-only importer as the caller.
       production: source.name === "lean/review-deps.ts",
-      importsSeam: /from "\.\.\/developer-session-continuation\.ts"/.test(source.text),
+      importsSeam: hasRuntimeSeamReference(
+        source.text,
+        /from "\.\.\/developer-session-continuation\.ts"/,
+      ),
     }),
   },
   {
@@ -127,7 +142,7 @@ export const SEAMS_CONTINUATION: import("./seams-registry.ts").Seam[] = [
       // The one file that ARMS the lever — it imports the module as a value and calls `stallLever`.
       // `lean-step-bound.ts` also imports it, but only for the arms' type and the reserve.
       production: source.name === "lean/step-budget.ts",
-      importsSeam: /from "\.\.\/request-stall-policy\.ts"/.test(source.text),
+      importsSeam: hasRuntimeSeamReference(source.text, /from "\.\.\/request-stall-policy\.ts"/),
     }),
   },
   {
@@ -167,7 +182,7 @@ export const SEAMS_CONTINUATION: import("./seams-registry.ts").Seam[] = [
       // (`challenge`, `review`, `specify`, `step-budget`) import the module too, and the type-only
       // importer must answer false here or an `import type` would satisfy a reachability claim.
       production: source.name === "lean-direct-handler.ts",
-      importsSeam: /from "\.\/lean-step-bound\.ts"/.test(source.text),
+      importsSeam: hasRuntimeSeamReference(source.text, /from "\.\/lean-step-bound\.ts"/),
     }),
   },
 ];

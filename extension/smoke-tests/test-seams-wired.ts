@@ -105,6 +105,36 @@ const allSources = (readdirSync(SRC, { recursive: true }) as string[])
     text: stripComments(readFileSync(path.join(SRC, f), "utf8")),
   }));
 
+// A type-only declaration is not a production caller. These negative cases live in
+// the gate itself so a locator that starts accepting one turns this test red.
+const locatedSeams = SEAMS.flatMap((seam) => (seam.locate ? [{ seam, locate: seam.locate }] : []));
+assert(locatedSeams.length === 5, "all five recursive seam locators are registered");
+for (const { seam, locate } of locatedSeams) {
+  const relative = path.posix.relative(path.posix.dirname(seam.canary.importer), seam.file);
+  const specifier = relative.startsWith(".") ? relative : `./${relative}`;
+  const source = (text: string) => ({ name: seam.canary.importer, text });
+  assert(
+    locate(source(`import { value } from "${specifier}";`)).importsSeam,
+    `${seam.file} accepts a value import`,
+  );
+  assert(
+    !locate(source(`import type { TypeOnly } from "${specifier}";`)).importsSeam,
+    `${seam.file} rejects import type`,
+  );
+  assert(
+    !locate(source(`export type { TypeOnly } from "${specifier}";`)).importsSeam,
+    `${seam.file} rejects export type`,
+  );
+  assert(
+    !locate(source(`import type { import as TypeOnly } from "${specifier}";`)).importsSeam,
+    `${seam.file} rejects import type with a reserved binding`,
+  );
+  assert(
+    !locate(source(`export type { export as TypeOnly } from "${specifier}";`)).importsSeam,
+    `${seam.file} rejects export type with a reserved binding`,
+  );
+}
+
 for (const seam of [...SEAMS, ...SEAMS_1454]) {
   console.log(`\n── ${seam.file}`);
 
