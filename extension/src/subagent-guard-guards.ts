@@ -13,6 +13,7 @@ import { registerForgeReadGuard } from "./child-forge-read-guard.ts";
 import { registerClaudeAuthGuard } from "./claude-auth-guard.ts";
 import { registerDeveloperPushGuard } from "./developer-push-guard.ts";
 import { execp } from "./exec.ts";
+import { unrefGateIntegrityChannel } from "./gate-integrity.ts";
 import { registerGitConfigWriteGuard } from "./git-config-write-guard.ts";
 import { registerHeadlessDriverGuard } from "./headless-driver-guard.ts";
 import { registerIssueCreationGuard } from "./issue-creation-guard.ts";
@@ -38,6 +39,7 @@ import { registerReviewerWriteGuard } from "./write-fence-reviewer.ts";
 const HYGIENE_OPTS = { execFn: execp };
 
 export function registerModeIndependentGuards(pi: ExtensionAPI): void {
+  unrefGateIntegrityChannel();
   // BEFORE every bypass below. Trust mode is the default on an interactive
   // host and sandbox mode is the default in a container, so a guard placed
   // after them would, in practice, never run — which is exactly the state that

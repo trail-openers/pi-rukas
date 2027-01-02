@@ -77,6 +77,11 @@ const mutations: Array<[string, string]> = [
   ["git submodule update --init", "submodule"],
   ["git bisect start", "bisect"],
   ["git checkout -b probe -- .", "checkout"],
+  ["git tag -m -h probe", "tag"],
+  ["git checkout -Bprobe -- .", "checkout"],
+  ["git checkout --branch probe -- .", "checkout"],
+  ["git remote remove origin", "remote"],
+  ["coproc git branch probe", "branch"],
   ["git -c alias.run=commit run", "run"],
   ["git unknown-subcommand", "unknown-subcommand"],
   ["git push origin probe", "push"],
@@ -151,6 +156,26 @@ const reads = [
 for (const command of reads) {
   assert.equal(firstReviewerWriteOutside(command, roots), undefined, `allowed: ${command}`);
 }
+for (const command of [
+  "CMD='git commit -m probe'; $CMD",
+  "CMD=git; $CMD branch probe",
+  "node -e 'eval(atob(\"Z2l0IGNvbW1pdCAtbSBwcm9iZQ==\"))'",
+  `node -e 'require("child_process").execSync("git " + "commit -m probe")'`,
+]) {
+  const hit = firstReviewerWriteOutside(command, roots);
+  assert.ok(hit !== undefined, `dynamic or encoded execution is refused: ${command}`);
+  assert.ok(hit.reason.includes(command), `the refusal names the dynamic command: ${command}`);
+}
+// Deeply nested substitutions used to re-lex every suffix. Keep this valid
+// read-only shape bounded without weakening the nested mutation cases above.
+const nested = `${"echo $(".repeat(8000)}echo done${")".repeat(8000)}`;
+const nestedStart = Date.now();
+assert.equal(firstReviewerRefMove(nested), undefined, "nested read-only substitutions stay allowed");
+assert.ok(Date.now() - nestedStart < 5000, "nested substitution walking is linear-bounded");
+const deepMutation = `${"echo $(".repeat(40)}git commit -m probe${")".repeat(40)}`;
+assert.ok(firstReviewerRefMove(deepMutation) !== undefined, "deep nesting cannot hide a mutation");
+const deepRead = `${"echo $(".repeat(40)}git status --porcelain${")".repeat(40)}`;
+assert.equal(firstReviewerRefMove(deepRead), undefined, "deep read-only git stays available");
 // These interpreter bodies are reads to the ref rule. The older deletion
 // reader independently refuses opaque subprocess targets, so assert this
 // boundary at its own predicate rather than weakening that existing rule.
@@ -197,6 +222,16 @@ assert.ok(
   "the child refusal echoes the offending command",
 );
 assert.ok(!refused?.reason?.includes("Your roots"), "the child refusal does not print a path root");
+for (const command of [
+  "git tag -m -h probe",
+  "git checkout -Bprobe -- .",
+  "coproc git branch probe",
+  "CMD=git; $CMD branch probe",
+  "node -e 'eval(atob(\"Z2l0IGNvbW1pdCAtbSBwcm9iZQ==\"))'",
+]) {
+  const result = await hooks[0]?.({ toolName: "bash", input: { command } });
+  assert.equal(result?.block, true, `registered hook refuses: ${command}`);
+}
 const records = readWriteFenceRefusals(scratch);
 const record = records.find((entry) => entry.path === REVIEWER_REF_MOVE_LOG_TOKEN);
 assert.equal(record?.command, "git commit -m probe");

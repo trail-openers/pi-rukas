@@ -1,8 +1,55 @@
 /** Gate-integrity evidence shared by spawn, review loops, reports and handoffs. */
 
+import type { ChildProcess } from "node:child_process";
+import { isConfinedRole } from "./reviewer-scratch-home.ts";
 import type { DispatchResult, GateIntegrityEvent } from "./types.ts";
 import { type WriteFenceRefusal, readWriteFenceRefusals } from "./write-fence-log.ts";
 import { REVIEWER_REF_MOVE_LOG_TOKEN } from "./write-fence-reviewer-git.ts";
+
+const GATE_INTEGRITY_IPC = "pi-rukas.gate-integrity";
+
+/** IPC is needed only for children whose reviewer fence can emit an event. */
+export function gateIntegrityStdio(
+  role: string | undefined,
+): ["pipe", "pipe", "pipe"] | ["pipe", "pipe", "pipe", "ipc"] {
+  return isConfinedRole(role) ? ["pipe", "pipe", "pipe", "ipc"] : ["pipe", "pipe", "pipe"];
+}
+
+/** Do not let an IPC channel keep an otherwise finished child alive. */
+export function unrefGateIntegrityChannel(): void {
+  const channel = (process as unknown as { channel?: { unref?: () => void } }).channel;
+  channel?.unref?.();
+}
+
+/** Send evidence over the parent-owned IPC channel, never only through scratch. */
+export function sendGateIntegrityEvent(event: GateIntegrityEvent): Promise<void> {
+  const send = process.send;
+  if (typeof send !== "function") return Promise.resolve();
+  return new Promise((resolve) => {
+    try {
+      send.call(process, { channel: GATE_INTEGRITY_IPC, event }, () => resolve());
+    } catch {
+      resolve();
+    }
+  });
+}
+
+/** Collect messages already received by the parent; deleting scratch cannot erase them. */
+export function attachGateIntegrityChannel(
+  child: ChildProcess,
+  events: GateIntegrityEvent[],
+): () => void {
+  const onMessage = (message: unknown): void => {
+    if (message === null || typeof message !== "object") return;
+    const envelope = message as { channel?: unknown; event?: unknown };
+    if (envelope.channel !== GATE_INTEGRITY_IPC) return;
+    for (const event of gateIntegrityEventsFromUnknown([envelope.event])) {
+      if (!events.some((known) => sameEvent(known, event))) events.push(event);
+    }
+  };
+  child.on("message", onMessage);
+  return () => child.off("message", onMessage);
+}
 
 function eventFromRefusal(entry: WriteFenceRefusal): GateIntegrityEvent | undefined {
   if (
@@ -94,11 +141,15 @@ export function withGateIntegrityEvents(
 export function createGateIntegrityCapture(
   dirs: Array<string | undefined>,
   pid?: number,
+  child?: ChildProcess,
 ): { capture: () => void; apply: (result: DispatchResult) => void } {
-  let events: GateIntegrityEvent[] = [];
+  const events: GateIntegrityEvent[] = [];
+  const detach = child === undefined ? undefined : attachGateIntegrityChannel(child, events);
   return {
     capture: () => {
-      events = captureGateIntegrity(dirs, pid);
+      const merged = mergeGateIntegrityEvents(events, captureGateIntegrity(dirs, pid));
+      events.splice(0, events.length, ...merged);
+      detach?.();
     },
     apply: (result) => {
       if (events.length > 0)

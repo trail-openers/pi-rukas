@@ -40,7 +40,7 @@ import { buildSpawnChildEnv } from "./spawn-child-env.ts";
 import { installExitKillSeam, settleChildExit, startExitWait } from "./spawn-exit-await-session.ts";
 import { parentEndStdin } from "./spawn-stdin-close.ts";
 
-import { createGateIntegrityCapture, finalizeDispatchResult } from "./gate-integrity.ts";
+import * as gi from "./gate-integrity.ts";
 import { discoverPackageExtensions, extensionForwardArgs } from "./spawn-extension-forward.ts";
 import { createInactivityPoll, stallLever } from "./spawn-inactivity-poll.ts";
 import { InFlightTools, attachStdoutLinePump, createStdoutLineHandler } from "./spawn-inflight.ts";
@@ -176,7 +176,7 @@ async function spawnSpecialistInner(
     // any subsequent RPC commands (steer, abort, …). Closing stdin signals
     // "no more commands" — Pi exits cleanly once the current prompt's
     // agent_end has fired.
-    stdio: ["pipe", "pipe", "pipe"],
+    stdio: gi.gateIntegrityStdio(spec.role),
     env: childEnv,
     // #1024/#1260 — own process group when headless, when stdin is no TTY, or
     // when the caller asks (spawn-kill.ts); normal exit still closes stdin.
@@ -194,7 +194,7 @@ async function spawnSpecialistInner(
   // stdin ends it, on a bound (child-parent-channel.ts), and only for a group
   // leader — the shape no other kill path can reach (its jsdoc is the rule).
   if (leadsGroup) armParentChannelExit(child);
-  const integrity = createGateIntegrityCapture([tmpDir, opts.writeFence?.scratch], child.pid);
+  const gate = gi.createGateIntegrityCapture([tmpDir, opts.writeFence?.scratch], child.pid, child);
   const start = Date.now();
   // Bounded per-spawn buffers: unbounded `events[]` / `stderr +=` accumulators
   // caused parent OOM at ~3.7GB during long /work cycles (V8 SlowFlatten on the
@@ -421,7 +421,7 @@ async function spawnSpecialistInner(
     caps.cleanup();
     detachAbortKill();
     stdoutPump.close(); // #1827 — why, at `attachStdoutLinePump`
-    integrity.capture();
+    gate.capture();
     // Best-effort cleanup of the temp prompt file; ignore errors.
     fs.rm(tmpDir, { recursive: true, force: true }).catch(() => undefined);
     // Stop the per-spawn permission broker; unlinks the socket file. Neither
@@ -463,7 +463,7 @@ async function spawnSpecialistInner(
   // #1827 / #2943 — the reviewers' supervisors land HERE, after both attribution
   // passes (the ordering is load-bearing: spawn-review-supervisors.ts).
   reviewSupervisors.supervisors.apply(result, appendStderr, traceWarn);
-  finalizeDispatchResult(result, transcriptPath, integrity);
+  gi.finalizeDispatchResult(result, transcriptPath, gate);
   result.modelSource = modelChoice.source;
   // #1847 — the wall-clock budget behind each kill, written onto the result by the
   // kill-attribution module (spawn-review-bounds.ts).

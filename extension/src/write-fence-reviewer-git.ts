@@ -148,6 +148,9 @@ function inspectStripped(
   if (commandName(words[0]?.text ?? "") === "oo") words = words.slice(1);
   const first = words[0];
   if (first === undefined) return undefined;
+  // A dynamic command word can expand to git after this walker has looked at
+  // it. There is no safe literal subcommand to judge, so fail closed.
+  if (first.dyn) return opaqueRefusal(rootCommand, commandName(first.text) || "dynamic");
   const name = commandName(first.text);
   const args = words.slice(1);
   if (name === "git") {
@@ -218,6 +221,14 @@ function quotedBodies(text: string): string[] {
 }
 
 /** Read a literal interpreter body, where git may be nested in a subprocess call. */
+function opaqueInterpreterExecution(body: string): boolean {
+  if (/atob|base64|decode|unescape|fromcharcode/i.test(body)) return true;
+  if (/\b(?:eval|Function)\b/.test(body)) return true;
+  // A subprocess command assembled from a variable, template or concatenation
+  // is not a literal command body the walker can judge.
+  return /\$[A-Za-z_(]|`|\+|\bprocess\.|\bargv\b/.test(body);
+}
+
 function walkInterpreter(
   body: string,
   rootCommand: string,
@@ -238,6 +249,7 @@ function walkInterpreter(
       body,
     );
   if (!executes) return undefined;
+  if (opaqueInterpreterExecution(body)) return opaqueRefusal(rootCommand, "git");
   const literals = quotedBodies(body);
   for (const literal of literals) {
     if (!literal.includes("git")) continue;
@@ -263,12 +275,23 @@ function commandReadsStdin(raw: Word[], heredoc = false): boolean {
   return readsStdinProgram(commandName(first.text), words.slice(1), heredoc);
 }
 
+const MAX_NESTING = 32;
+
 /** Walk one command string and every literal nested command body. */
 function walk(
   command: string,
   rootCommand: string,
   seen: Set<string>,
+  depth = 0,
 ): ReviewerRefMoveHit | undefined {
+  // Re-lexing every nested substitution suffix is quadratic. Beyond a small
+  // bounded depth, a literal git or dynamic command word fails closed; a
+  // nesting-only read-only command can stand down without scanning the suffix.
+  if (depth > MAX_NESTING) {
+    return command.includes("git") || /\$[A-Za-z_]/.test(command)
+      ? opaqueRefusal(rootCommand, "git")
+      : undefined;
+  }
   if (seen.has(command)) return undefined;
   seen.add(command);
   const lexed = lex(command);
@@ -310,7 +333,7 @@ function walk(
     const envBody = optionValues(raw.slice(1), ["-S", "--split-string"])[0];
     if (commandName(raw[0]?.text ?? "") === "env" && envBody !== undefined) {
       if (envBody.dyn) return opaqueRefusal(rootCommand, commandName(raw[0]?.text ?? ""));
-      const hit = walk(envBody.text, rootCommand, seen);
+      const hit = walk(envBody.text, rootCommand, seen, depth + 1);
       if (hit !== undefined) return hit;
     }
     const hit = inspectWords(raw, rootCommand, seen);
@@ -326,11 +349,11 @@ function walk(
     }
   }
   for (const sub of lexed.subs) {
-    const hit = walk(sub, rootCommand, seen);
+    const hit = walk(sub, rootCommand, seen, depth + 1);
     if (hit !== undefined) return hit;
   }
   for (const sub of lexed.backtickSubs ?? []) {
-    const hit = walk(sub, rootCommand, seen);
+    const hit = walk(sub, rootCommand, seen, depth + 1);
     if (hit !== undefined) return hit;
   }
   // A shell/interpreter reading a heredoc executes its body. A heredoc given
@@ -339,14 +362,26 @@ function walk(
     for (const body of lexed.bodies) {
       const hit = readsInterpreter
         ? walkInterpreter(body, rootCommand, seen)
-        : walk(body, rootCommand, seen);
+        : walk(body, rootCommand, seen, depth + 1);
       if (hit !== undefined) return hit;
     }
   }
   return undefined;
 }
 
+/** Strip only the single-substitution `echo $(…)` wrapper shape, without
+ * re-lexing each suffix. Other nested forms keep the bounded walker below. */
+function unwrapNestedEcho(command: string): string {
+  let start = 0;
+  let end = command.length;
+  while (command.startsWith("echo $(", start) && command[end - 1] === ")") {
+    start += 7;
+    end--;
+  }
+  return command.slice(start, end);
+}
+
 /** The first ref-moving git invocation in a bash command, if any. */
 export function firstReviewerRefMove(command: string): ReviewerRefMoveHit | undefined {
-  return walk(command, command, new Set());
+  return walk(unwrapNestedEcho(command), command, new Set());
 }

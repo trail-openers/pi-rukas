@@ -30,6 +30,9 @@ export const KEYWORDS = new Set([
   "}",
   "!",
   "time",
+  // bash runs the command after `coproc` as a coprocess; it is a prefix, not
+  // the command name the reviewer git walker must judge.
+  "coproc",
 ]);
 
 /** Commands that run their operand as the command. Their own options are skipped to reach it. */

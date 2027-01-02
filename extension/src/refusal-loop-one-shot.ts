@@ -1,7 +1,11 @@
 /** refusal-loop-one-shot — refusal supervision for resumed RPC children. */
 
 import type { ChildProcess } from "node:child_process";
-import { captureGateIntegrity, mergeGateIntegrityEvents } from "./gate-integrity.ts";
+import {
+  attachGateIntegrityChannel,
+  captureGateIntegrity,
+  mergeGateIntegrityEvents,
+} from "./gate-integrity.ts";
 import type { RefusalLoopEvidence } from "./refusal-loop-detector.ts";
 import {
   createRefusalLoopMonitor,
@@ -27,6 +31,8 @@ export async function runOneShotChildWithRefusalLoop(
   childTmp?: string,
 ): Promise<OneShotRefusalRun> {
   const fallbackRoot = refusalLoopTmpRoot();
+  const channelEvents: GateIntegrityEvent[] = [];
+  const detachIntegrity = attachGateIntegrityChannel(child, channelEvents);
   let exited = child.exitCode != null || child.signalCode != null;
   const markExited = (): void => {
     exited = true;
@@ -50,6 +56,7 @@ export async function runOneShotChildWithRefusalLoop(
     monitor.pollFinal();
     const evidence = monitor.evidence();
     const gateIntegrityEvents = mergeGateIntegrityEvents(
+      channelEvents,
       captureGateIntegrity([childTmp]),
       captureGateIntegrity([process.env.PI_ENSEMBLE_WRITE_SCRATCH], child.pid),
     );
@@ -59,6 +66,7 @@ export async function runOneShotChildWithRefusalLoop(
       ...(gateIntegrityEvents.length === 0 ? {} : { gateIntegrityEvents }),
     };
   } finally {
+    detachIntegrity();
     detachSignal();
     monitor.cleanup();
   }

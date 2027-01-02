@@ -49,7 +49,7 @@ import {
   writeReaskPromptFile,
 } from "./adversarial-verdict-reask-child.ts";
 import { childGuardsArgs, preflightChildGuards } from "./child-guards.ts";
-import { gateIntegrityFields } from "./gate-integrity.ts";
+import { gateIntegrityFields, gateIntegrityStdio } from "./gate-integrity.ts";
 import { resolveModel } from "./models.ts";
 import { getPiInvocation } from "./pi-binary-resolve.ts";
 import type { RefusalLoopEvidence } from "./refusal-loop-detector.ts";
@@ -277,7 +277,7 @@ async function runExploreReaskChild(
     // cwd only decides what a `bash` call it makes resolves against.
     cwd: args.cwd,
     shell: false,
-    stdio: ["pipe", "pipe", "pipe"],
+    stdio: gateIntegrityStdio("explore"),
     env: childEnv,
     ...groupSpawnOpts(leadsGroup),
   });

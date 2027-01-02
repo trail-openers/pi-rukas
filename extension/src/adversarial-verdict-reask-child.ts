@@ -30,7 +30,7 @@ import {
 } from "./child-forge-env.ts";
 import { childGuardsArgs } from "./child-guards.ts";
 import { stampChildRole } from "./child-role-env.ts";
-import { gateIntegrityFields } from "./gate-integrity.ts";
+import { gateIntegrityFields, gateIntegrityStdio } from "./gate-integrity.ts";
 import { scrubGitLocation } from "./git-env.ts";
 import { importEnv } from "./lean-import-env.ts";
 import { resolveModel } from "./models.ts";
@@ -309,7 +309,7 @@ async function runReaskChild(
     // the reviewed tree — so the loop always names one (adversarial.ts).
     cwd: args.cwd,
     shell: false,
-    stdio: ["pipe", "pipe", "pipe"],
+    stdio: gateIntegrityStdio(args.role),
     env: childEnv,
     ...groupSpawnOpts(leadsGroup),
   });

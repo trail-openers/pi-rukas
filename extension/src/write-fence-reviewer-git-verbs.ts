@@ -140,15 +140,73 @@ function firstOperand(args: Word[], valued: ReadonlySet<string> = new Set()): st
 
 const CHECKOUT_VALUE_OPTIONS = new Set(["--pathspec-from-file"]);
 
+// Help is an option only when it is not the value of an earlier option. An
+// unknown option makes the help test fail closed rather than trusting it.
+const HELP_VALUE_OPTIONS = new Set([
+  "-m",
+  "--message",
+  "-F",
+  "--file",
+  "-b",
+  "-B",
+  "--branch",
+  "--orphan",
+  "--pathspec-from-file",
+  "--conflict",
+  "-c",
+  "-C",
+  "--contains",
+  "--no-contains",
+  "--points-at",
+  "--sort",
+  "--format",
+  "--local-user",
+  "--reuse-message",
+  "--reedit-message",
+  "-t",
+  "--template",
+]);
+const HELP_BOOLEAN_OPTIONS = new Set([
+  "-a",
+  "--all",
+  "-v",
+  "--verbose",
+  "-q",
+  "--quiet",
+  "-l",
+  "--list",
+  "-r",
+  "--remotes",
+  "--show-current",
+  "--no-guess",
+  "--guess",
+  "--detach",
+]);
+
+function helpRequested(args: Word[]): boolean {
+  let ambiguous = false;
+  for (let k = 0; k < args.length; k++) {
+    const text = args[k]?.text ?? "";
+    if (text === "--" || !text.startsWith("-") || text === "-") return false;
+    if (text === "-h" || text === "--help") return !ambiguous;
+    if (HELP_VALUE_OPTIONS.has(text)) {
+      k++;
+      continue;
+    }
+    if (HELP_BOOLEAN_OPTIONS.has(text) || /^--[A-Za-z0-9-]+=/.test(text)) continue;
+    ambiguous = true;
+  }
+  return false;
+}
+
 function checkoutMovesHead(args: Word[]): boolean {
-  if (args.some((arg) => arg.text === "-h" || arg.text === "--help")) return false;
   const separator = args.findIndex((arg) => arg.text === "--");
   const before = separator < 0 ? args : args.slice(0, separator);
   if (
     before.some(
       (arg) =>
-        ["-b", "-B", "--orphan", "--detach"].includes(arg.text) ||
-        /^-b.+/.test(arg.text) ||
+        ["-b", "-B", "--branch", "--orphan", "--detach"].includes(arg.text) ||
+        /^-[bB].+/.test(arg.text) ||
         arg.text.startsWith("--branch=") ||
         arg.text.startsWith("--orphan="),
     )
@@ -162,7 +220,6 @@ function checkoutMovesHead(args: Word[]): boolean {
 }
 
 function stashMovesRef(args: Word[]): boolean {
-  if (args.some((arg) => arg.text === "-h" || arg.text === "--help")) return false;
   const first = firstOperand(args, new Set(["-m", "--message"]));
   return first !== "list" && first !== "show";
 }
@@ -202,15 +259,45 @@ const NON_REF_GIT = new Set([
   "whatchanged",
 ]);
 
+const HELPABLE_GIT = new Set([
+  ...READ_ONLY_GIT,
+  ...NON_REF_GIT,
+  "branch",
+  "tag",
+  "checkout",
+  "switch",
+  "stash",
+  "reflog",
+  "symbolic-ref",
+  "bisect",
+  "notes",
+  "replace",
+  "remote",
+  "worktree",
+  "submodule",
+  "apply",
+  "commit",
+  "reset",
+  "am",
+  "cherry-pick",
+  "rebase",
+  "merge",
+  "push",
+  "fetch",
+  "pull",
+  "update-ref",
+  "commit-tree",
+  "pack-refs",
+  "filter-branch",
+]);
+
 export function movesRef(call: GitCall): boolean {
   const { subcommand, args } = call;
-  if (args.some((arg) => arg.text === "-h" || arg.text === "--help")) return false;
+  if (HELPABLE_GIT.has(subcommand) && helpRequested(args)) return false;
   if (subcommand === "branch") return !readOnlyNamed(args, BRANCH_READ_OPTIONS);
   if (subcommand === "tag") return !readOnlyNamed(args, TAG_READ_OPTIONS);
   if (subcommand === "checkout") return checkoutMovesHead(args);
-  if (subcommand === "switch") {
-    return !args.some((arg) => arg.text === "-h" || arg.text === "--help");
-  }
+  if (subcommand === "switch") return true;
   if (subcommand === "stash") return stashMovesRef(args);
   if (subcommand === "reflog") {
     const first = firstOperand(args);
@@ -238,12 +325,12 @@ export function movesRef(call: GitCall): boolean {
     const first = firstOperand(args);
     if (first === "prune" && args.some((arg) => ["-n", "--dry-run"].includes(arg.text)))
       return false;
-    return first !== undefined && ["rename", "prune", "set-head", "update"].includes(first);
+    return (
+      first !== undefined &&
+      ["rename", "remove", "rm", "prune", "set-head", "update"].includes(first)
+    );
   }
-  if (subcommand === "worktree") {
-    if (args.some((arg) => arg.text === "-h" || arg.text === "--help")) return false;
-    return firstOperand(args) === "add";
-  }
+  if (subcommand === "worktree") return firstOperand(args) === "add";
   if (subcommand === "submodule") {
     const first = firstOperand(args);
     return first !== undefined && ["add", "update", "foreach"].includes(first);

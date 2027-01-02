@@ -79,6 +79,51 @@ assert.deepEqual(
   "a torn later line does not hide an earlier complete event",
 );
 
+// The parent-owned IPC copy survives deletion of the child-writable log.
+const ipcScratch = mkdtempSync(path.join(tmpdir(), "integrity-ipc-2734-"));
+const gateModule = path.resolve(import.meta.dirname, "..", "src", "gate-integrity.ts");
+const logModuleForIpc = path.resolve(import.meta.dirname, "..", "src", "write-fence-log.ts");
+const ipcChild = spawn(
+  process.execPath,
+  [
+    "-e",
+    `import {appendWriteFenceRefusal} from ${JSON.stringify(logModuleForIpc)}; import {sendGateIntegrityEvent} from ${JSON.stringify(gateModule)}; import {rmSync} from "node:fs"; appendWriteFenceRefusal(${JSON.stringify(ipcScratch)}, {tool:"bash",path:${JSON.stringify(REVIEWER_REF_MOVE_LOG_TOKEN)},reason:${JSON.stringify(event.reason)},at:${event.at},command:${JSON.stringify(event.command)},subcommand:${JSON.stringify(event.subcommand)}}); await sendGateIntegrityEvent(${JSON.stringify(event)}); rmSync(${JSON.stringify(ipcScratch)}, {recursive:true,force:true}); process.exit(0);`,
+  ],
+  { stdio: ["pipe", "pipe", "pipe", "ipc"] },
+);
+const ipcCapture = createGateIntegrityCapture([ipcScratch], ipcChild.pid, ipcChild);
+await new Promise<void>((resolve) => ipcChild.once("close", () => resolve()));
+ipcCapture.capture();
+const ipcResult = base();
+finalizeDispatchResult(ipcResult, "/tmp/ipc-transcript.json", ipcCapture);
+assert.deepEqual(
+  ipcResult.gateIntegrityEvents,
+  [event],
+  "deleting the scratch log cannot erase the parent-owned integrity event",
+);
+
+// Drive the real registered hook too: its refusal must use that same channel.
+const hookScratch = mkdtempSync(path.join(tmpdir(), "integrity-hook-2734-"));
+const reviewerModule = path.resolve(import.meta.dirname, "..", "src", "write-fence-reviewer.ts");
+const hookChild = spawn(
+  process.execPath,
+  [
+    "-e",
+    `import {registerReviewerWriteGuard} from ${JSON.stringify(reviewerModule)}; import {rmSync} from "node:fs"; const hooks=[]; registerReviewerWriteGuard({on:(event,handler)=>hooks.push(handler)},{env:{PI_ENSEMBLE_ROLE:"adversarial-developer",PI_ENSEMBLE_CHILD_TMP:${JSON.stringify(hookScratch)},PI_ENSEMBLE_WRITE_SCRATCH:${JSON.stringify(hookScratch)}},cwd:${JSON.stringify(hookScratch)}}); const result=await hooks[0]({toolName:"bash",input:{command:"git commit -m probe"}}); if(!result?.block) process.exit(2); rmSync(${JSON.stringify(hookScratch)},{recursive:true,force:true}); process.exit(0);`,
+  ],
+  { stdio: ["pipe", "pipe", "pipe", "ipc"] },
+);
+const hookCapture = createGateIntegrityCapture([hookScratch], hookChild.pid, hookChild);
+await new Promise<void>((resolve) => hookChild.once("close", () => resolve()));
+hookCapture.capture();
+const hookResult = base();
+finalizeDispatchResult(hookResult, "/tmp/hook-transcript.json", hookCapture);
+assert.equal(
+  hookResult.gateIntegrityEvents?.[0]?.command,
+  "git commit -m probe",
+  "the real hook reports its attempt even after deleting its log",
+);
+
 // The one-shot re-ask seam has its own temp directory and must capture before
 // that directory is removed, just like the normal spawn path.
 const oneShotScratch = mkdtempSync(path.join(tmpdir(), "integrity-one-shot-2734-"));

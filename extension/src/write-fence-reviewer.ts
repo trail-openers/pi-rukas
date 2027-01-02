@@ -43,6 +43,7 @@
 import { statSync } from "node:fs";
 import path from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { sendGateIntegrityEvent } from "./gate-integrity.ts";
 import { isConfinedRole, reviewerGitGuardEnabled } from "./reviewer-scratch-home.ts";
 import { UNISOLATED_CHILD_ENV } from "./reviewer-tree.ts";
 import { trace, traceWarn } from "./trace.ts";
@@ -217,12 +218,12 @@ export function registerReviewerWriteGuard(
       // An internal fault is a refusal too: the call was not judged, so it does not run.
       const reason = `reviewer write guard could not judge this call: ${(err as Error).message}`;
       trace(`write-fence-reviewer: ${reason}`);
-      recordRefusal(log, NOT_JUDGED_LOG_TOKEN, reason, role);
+      await recordRefusal(log, NOT_JUDGED_LOG_TOKEN, reason, role);
       return { block: true, reason };
     }
     if (hit === undefined) return;
     const reason = reviewerRefusalText(roots, hit.reason, hit.token);
-    recordRefusal(log, hit.token, reason, role, hit);
+    await recordRefusal(log, hit.token, reason, role, hit);
     return { block: true, reason };
   });
 }
@@ -235,13 +236,27 @@ export function registerReviewerWriteGuard(
  * neither exists does the line go to the ungated warn, declared uncounted. Never a
  * verdict change (R6).
  */
-function recordRefusal(
+async function recordRefusal(
   log: { scratch?: string; repo?: string },
   token: string,
   reason: string,
   role: string | undefined,
   hit?: ReviewerHit,
-): void {
+): Promise<void> {
+  const at = Date.now();
+  if (
+    token === REVIEWER_REF_MOVE_LOG_TOKEN &&
+    hit?.command !== undefined &&
+    hit.subcommand !== undefined
+  ) {
+    await sendGateIntegrityEvent({
+      kind: "reviewer-ref-mutation",
+      command: hit.command,
+      subcommand: hit.subcommand,
+      reason: hit.logReason ?? reason,
+      at,
+    });
+  }
   const dir = log.scratch ?? process.env[CHILD_TMP_ENV] ?? "";
   if (dir !== "") {
     appendWriteFenceRefusal(
@@ -250,7 +265,7 @@ function recordRefusal(
         tool: "bash",
         path: token,
         reason: hit?.logReason ?? reason,
-        at: Date.now(),
+        at,
         ...(hit?.command === undefined ? {} : { command: hit.command }),
         ...(hit?.subcommand === undefined ? {} : { subcommand: hit.subcommand }),
       },
