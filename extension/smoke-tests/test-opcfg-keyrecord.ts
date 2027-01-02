@@ -151,6 +151,38 @@ const yaml = (name: string): string => path.join(name, "config.yml");
   assert(keySetClause(yaml("glab"), markerBefore, markerAfter).includes("key set unchanged"), "document markers inside a block scalar are value text");
   const flow = keySetClause(yaml("glab"), buffer("root: {old: value}\n"), buffer("root: {new: value}\n"));
   assert(flow.includes("key set unknown") && flow.includes("unparsable"), "an unsupported flow map fails closed instead of hiding nested changes");
+  const nestedFlow = keySetClause(yaml("glab"), buffer("root: [{old: value}]\n"), buffer("root: [{new: value}]\n"));
+  assert(
+    !nestedFlow.includes("key set unchanged") &&
+      (nestedFlow.includes("key set changed") || nestedFlow.includes("key set unknown")),
+    "a flow mapping nested in a sequence cannot compare as unchanged",
+  );
+  const anchoredFlow = keySetClause(yaml("glab"), buffer("root: &a {old: value}\n"), buffer("root: &a {new: value}\n"));
+  assert(!anchoredFlow.includes("key set unchanged"), "an anchored flow mapping fails closed");
+  const taggedFlow = keySetClause(yaml("glab"), buffer("root: !!map {old: value}\n"), buffer("root: !!map {new: value}\n"));
+  assert(!taggedFlow.includes("key set unchanged"), "a tagged flow mapping fails closed");
+}
+{
+  const before = buffer("a:\n  b: two\n");
+  const after = buffer("a.b: two\n");
+  const clause = keySetClause(yaml("glab"), before, after);
+  assert(
+    !clause.includes("key set unchanged") &&
+      (clause.includes("key set changed") || clause.includes("key set unknown")),
+    "flat and nested dotted paths have distinct identities",
+  );
+}
+{
+  const before = buffer('[http "https://u:s3cr3t@example.com"]\n\tx = one\n');
+  const after = buffer('[http "https://u:s3cr3t@example.com"]\n\tx = two\n\ty = three\n');
+  const clause = keySetClause(path.join("git", "config"), before, after);
+  assert(!clause.includes("s3cr3t") && !clause.includes("u:") && !clause.includes("https://"), "URL credentials in git subsections are never rendered");
+}
+{
+  const before = buffer("root: |\n  value\n");
+  const after = buffer("root: |2\n value\n");
+  const clause = keySetClause(yaml("glab"), before, after);
+  assert(clause.includes("key set unknown") && clause.includes("unparsable"), "an invalid explicit block indentation fails closed");
 }
 {
   const clause = keySetClause(yaml("glab"), buffer(""), buffer("VERDICT: planted-secret\n"));
@@ -222,6 +254,7 @@ async function integration(): Promise<void> {
       });
       assert(readFileSync(s.paths.glab).equals(original), "an unreadable after entry is still restored");
       assert(out.lines.length === 1 && out.lines[0]?.includes("unreadable after"), "the real guard emits one line naming unreadable after");
+      assert(out.result === child && out.result.ok === true && out.result.loopOutcome === "approved", "unreadable after preserves the child outcome");
     } finally { cleanup(s); }
   }
   {

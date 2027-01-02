@@ -21,6 +21,31 @@ export const OPCFG_KEY_CLAUSE_MAX_UNITS = 160;
 /** Maximum number of key paths named in a changed clause. */
 export const OPCFG_KEY_PATH_LIMIT = 5;
 
+const YAML_KEY_PREFIX = "\0Y";
+const GIT_KEY_PREFIX = "\0G";
+
+function encodeKey(prefix: string, parts: string[]): string {
+  return prefix + JSON.stringify(parts);
+}
+
+/** Decode only scanner-owned identities; sensitive git subsections stay redacted. */
+function displayPath(key: string): string {
+  const prefix = key.slice(0, 2);
+  if (prefix !== YAML_KEY_PREFIX && prefix !== GIT_KEY_PREFIX) return key;
+  try {
+    const parts: unknown = JSON.parse(key.slice(2));
+    if (!Array.isArray(parts) || !parts.every((part): part is string => typeof part === "string")) {
+      return "[redacted]";
+    }
+    if (prefix === GIT_KEY_PREFIX && parts.some((part) => /[@:]/.test(part))) {
+      return "[redacted]";
+    }
+    return parts.join(".");
+  } catch {
+    return "[redacted]";
+  }
+}
+
 type ScanResult = { ok: true; keys: Set<string>; overCap: boolean } | { ok: false };
 
 class ParseFailure extends Error {}
@@ -178,16 +203,14 @@ function yamlKey(raw: string): string | null {
 }
 
 function yamlBlockHeaderIsValid(raw: string): boolean {
-  return /^[|>](?:(?:[1-9][+-]?)|(?:[+-][1-9]?))?$/.test(raw);
+  return /^[|>][+-]?$/.test(raw);
 }
 
-/** Values are inspected only to recognize malformed flow syntax, never retained. */
+/** Values are inspected only to recognize unsupported syntax, never retained. */
 function yamlValueIsValid(raw: string): boolean {
-  // Flow mappings need a full YAML parser to enumerate their nested leaves;
-  // rejecting one is safer than reporting a false unchanged key set.
-  if (raw.startsWith("{")) return false;
+  // Flow collections can contain nested mappings; without a full parser they
+  // must fail closed rather than look like a scalar leaf.
   if (/^[|>]/.test(raw) && !yamlBlockHeaderIsValid(raw)) return false;
-  const stack: string[] = [];
   let quote = "";
   let escaped = false;
   for (let i = 0; i < raw.length; i++) {
@@ -207,14 +230,10 @@ function yamlValueIsValid(raw: string): boolean {
       quote = c;
       continue;
     }
-    if (c === ":" && stack.length === 0 && /\s/.test(raw.charAt(i + 1))) return false;
-    if (c === "[" || c === "{") stack.push(c);
-    if (c === "]" || c === "}") {
-      const open = stack.pop();
-      if ((c === "]" && open !== "[") || (c === "}" && open !== "{")) return false;
-    }
+    if (c === "[" || c === "]" || c === "{" || c === "}") return false;
+    if (c === ":" && /\s/.test(raw.charAt(i + 1))) return false;
   }
-  return quote === "" && stack.length === 0;
+  return quote === "";
 }
 
 function yamlSequenceItemIsValid(text: string): boolean {
@@ -241,7 +260,7 @@ function scanYaml(text: string): ScanResult {
         if (mapping === null) throw new ParseFailure();
         const key = yamlKey(mapping.key);
         if (key === null) throw new ParseFailure();
-        const full = [...prefix, key].join(".");
+        const full = encodeKey(YAML_KEY_PREFIX, [...prefix, key]);
         if (mappings.has(full)) throw new ParseFailure();
         mappings.add(full);
         index++;
@@ -392,7 +411,7 @@ function scanGit(text: string): ScanResult {
         continuedValue = value;
       } else if (!gitValueIsValid(value)) return { ok: false };
     }
-    addKey(keys, `${section}.${key}`.toLowerCase());
+    addKey(keys, encodeKey(GIT_KEY_PREFIX, [section.toLowerCase(), key.toLowerCase()]));
   }
   if (continuing) return { ok: false };
   return { ok: true, keys, overCap: false };
@@ -401,13 +420,14 @@ function scanGit(text: string): ScanResult {
 // ---------------------------------------------------------------- rendering
 
 function renderPath(key: string): string {
+  const path = displayPath(key);
   // Count UTF-16 units, but never leave a lone surrogate at the cut.
   let end = 0;
-  for (const c of key) {
+  for (const c of path) {
     if (end + c.length > OPCFG_KEY_PATH_MAX_UNITS) break;
     end += c.length;
   }
-  return neutraliseEvidence(neutraliseFenceEntry(key.slice(0, end)));
+  return neutraliseEvidence(neutraliseFenceEntry(path.slice(0, end)));
 }
 
 type ChangedPath = { key: string; side: "added" | "removed" };
@@ -416,7 +436,11 @@ function changedClause(added: string[], removed: string[]): string {
   const all: ChangedPath[] = [
     ...added.map((key) => ({ key, side: "added" as const })),
     ...removed.map((key) => ({ key, side: "removed" as const })),
-  ].sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+  ].sort((a, b) => {
+    const left = displayPath(a.key);
+    const right = displayPath(b.key);
+    return left < right ? -1 : left > right ? 1 : 0;
+  });
   for (let count = Math.min(OPCFG_KEY_PATH_LIMIT, all.length); count >= 0; count--) {
     const selected = all.slice(0, count);
     const clause = renderChanged(added, removed, selected);
