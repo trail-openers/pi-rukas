@@ -9,6 +9,7 @@ import { isFullCommitSha } from "../commit-sha.ts";
 import { ghAnswered, ghLastLine } from "../gh-failure.ts";
 import { ghJsonUnsupportedReason, isGhNoChecks } from "../gh-json-unsupported.ts";
 import { verifyHostEnv } from "../work-driver-verify-cmd.ts";
+import { type StepActivity, stableCheckName } from "./activity.ts";
 import { baseConflictReason } from "./ci-base-conflict.ts";
 import type { CiDeps } from "./ci-deps.ts";
 import { RULES_PAGE, ghBaseCommitCmd, ghReads, ghRequiredReads } from "./ci-deps.ts";
@@ -362,12 +363,34 @@ export async function checksRedReason(
   ciMinutes: number,
   gitlab: boolean,
   forge: GlForge,
+  activity?: StepActivity,
 ): Promise<string | undefined> {
   const start = deps.now();
   const waitMs = deps.waitTimeoutMs ?? ciMinutes * 60_000;
   const asked = new Set<unknown>();
   let failures = 0;
   let failingSince = start;
+  let failureRound = 0;
+  /** Keep one stable-name observation per work round, not one per poll. */
+  const observeFailures = (rows: ForgeRead["rows"]): void => {
+    if (activity === undefined || rows === undefined) return;
+    const names: string[] = [];
+    for (const row of rows) {
+      const grade = gradeRow(row, gitlab);
+      if (grade !== "red" && grade !== "not-passing") continue;
+      const name = stableCheckName(row.name);
+      if (name !== undefined && !names.includes(name)) names.push(name);
+    }
+    if (names.length === 0) return;
+    if (failureRound === activity.runs) {
+      const round = activity.failures[activity.failures.length - 1];
+      if (round !== undefined)
+        for (const name of names) if (!round.includes(name)) round.push(name);
+      return;
+    }
+    failureRound = activity.runs;
+    activity.failures.push(names);
+  };
   /** Wait to ask again after a failed read, or throw when this was the last time. */
   const askAgain = async (err: unknown): Promise<void> => {
     if (!(err instanceof GhReadError)) throw err;
@@ -404,11 +427,18 @@ export async function checksRedReason(
     const failed = namesOf(read.rows, "red", gitlab);
     const red = [...failed, ...namesOf(read.rows, "not-passing", gitlab)];
     if (red.length > 0) {
+      observeFailures(read.rows);
       const timeLeft =
         deps.now() - start + CI_POLL_MS < waitMs &&
         !deadlineStopsSteps(ctx.run.deadlineMs, ctx.now() + CI_POLL_MS, "ci");
       const gh = (cmd: string) => cli(deps, repoRoot, cmd, "could not run the failed checks again");
-      if (gitlab || failed.length === 0 || !timeLeft || !(await redMayChange(gh, verified, asked)))
+      let mayChange = false;
+      if (!gitlab && failed.length > 0 && timeLeft) {
+        const before = asked.size;
+        mayChange = await redMayChange(gh, verified, asked);
+        if (activity !== undefined && asked.size > before) activity.runs += 1;
+      }
+      if (gitlab || failed.length === 0 || !timeLeft || !mayChange)
         return `${failed.length === 0 ? "skipped " : ""}${CHECKS_FAILED}: ${red.join(", ")}`;
       await deps.sleep(CI_POLL_MS);
       continue;

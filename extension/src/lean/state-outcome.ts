@@ -129,7 +129,7 @@ const OWNER_OF_FIELD: Readonly<Record<string, LeanState | readonly LeanState[]>>
   // Both recorded by the `direct` step alone.
   directVerify: "direct",
   ticketReview: "direct",
-  activity: ["direct", "review"],
+  activity: ["direct", "review", "ci"],
   directHead: "direct",
   // #2929 — `--adopt`: the one seeded direct outcome. The verb's entry check resolved the head and
   // checked it against the base BEFORE the record existed; `ready` carries the verdict the check

@@ -35,6 +35,7 @@
  */
 import { attemptsHead } from "../lean-direct-attempts-ready.ts";
 import { landableHead } from "../lean-direct-land.ts";
+import type { StepActivity } from "./activity.ts";
 import { isBaseConflictReason } from "./ci-base-conflict.ts";
 import type { CiDeps } from "./ci-deps.ts";
 import { CI_FULL_TIER, fullTierExcuse } from "./ci-excuse.ts";
@@ -155,17 +156,30 @@ function ciRed(opts: {
   tiers: readonly string[];
   ciNotRun?: true;
   ciFailed?: true;
+  activity?: StepActivity;
 }): Outcome & { red: RedRecord } {
   return {
     kind: "red",
     reason: opts.reason,
     ...(opts.ciNotRun === true ? { ciNotRun: true } : {}),
     ...(opts.ciFailed === true ? { ciFailed: true } : {}),
+    ...(opts.activity === undefined ? {} : { activity: opts.activity }),
     red: {
       tiers: clipNames(opts.tiers, RED_TIERS_MAX, RED_TIER_MAX_CHARS),
       criteria: [],
     },
   };
+}
+
+/** Attach activity only when it says something; quiet cycles keep the legacy shape. */
+function activityField(activity: StepActivity): { activity?: StepActivity } {
+  return activity.runs > 1 || activity.failures.length > 0 ? { activity } : {};
+}
+
+/** Add a final tier only beside existing activity; legacy records already name it. */
+function recordTier(activity: StepActivity, tier: string): void {
+  if (activity.runs === 1 && activity.failures.length === 0) return;
+  activity.failures.push([tier]);
 }
 
 /** The derived contract's regression guards, which only the full tier enforces, as the
@@ -241,6 +255,7 @@ export async function ciOutcome(ctx: HandlerCtx, deps: CiDeps): Promise<Outcome>
       "this forge adapter offers no way to read back the MR reply its readiness was composed from, so ci cannot name the commit its verdict is about",
     );
 
+  const activity: StepActivity = { runs: 1, failures: [] };
   const checks = await checksRedReason(
     deps,
     ctx,
@@ -253,6 +268,7 @@ export async function ciOutcome(ctx: HandlerCtx, deps: CiDeps): Promise<Outcome>
     // `gitlab` before touching it; the cast says "this one has the seam" for the
     // arm where that is already established above.
     forge as GlForge,
+    activity,
   );
   if (checks !== undefined)
     return ciRed({
@@ -265,6 +281,7 @@ export async function ciOutcome(ctx: HandlerCtx, deps: CiDeps): Promise<Outcome>
         : {}),
       // Every other reason is about the PR, not about what CI found in the head.
       ...(checks.startsWith(CHECKS_FAILED) ? { ciFailed: true as const } : {}),
+      ...activityField(activity),
     });
 
   // The disk is read AGAIN, immediately before the tier, because the tier runs
@@ -281,6 +298,7 @@ export async function ciOutcome(ctx: HandlerCtx, deps: CiDeps): Promise<Outcome>
     return {
       kind: "green",
       reason: `the checks passed, and the run's own gate had already passed the full tests at ${verified}`,
+      ...activityField(activity),
     };
 
   // The tier's bound is its OWN, sequential after the wait, and of the same
@@ -294,6 +312,7 @@ export async function ciOutcome(ctx: HandlerCtx, deps: CiDeps): Promise<Outcome>
     return {
       kind: "green",
       reason: `the checks passed and the full verify tier passed at ${verified}`,
+      ...activityField(activity),
     };
   // A red full tier stands unless the base commit already printed every failure line the head printed: the
   // excuse is judged on the tier's own output, and it is recorded so the green says what it excused. The base
@@ -309,6 +328,7 @@ export async function ciOutcome(ctx: HandlerCtx, deps: CiDeps): Promise<Outcome>
   });
   // A refusal says why on the red, so a hand-back on a red the base also had reads differently from a
   // probe that never ran; the appended line is re-clipped with the rest.
+  recordTier(activity, CI_FULL_TIER);
   if (excuse.kind === "refused")
     return ciRed({
       reason: clipReason(
@@ -316,11 +336,13 @@ export async function ciOutcome(ctx: HandlerCtx, deps: CiDeps): Promise<Outcome>
       ),
       tiers: [CI_FULL_TIER],
       ciFailed: true,
+      ...activityField(activity),
     });
   const record = excuse.record;
   return {
     kind: "green",
     reason: `the checks passed at ${verified}: the full verify tier was red, and the base commit ${record.baseSha.slice(0, 12)} already printed all ${String(record.total)} of its failure line(s) (excused)`,
     preexistingFailures: { [CI_FULL_TIER]: record },
+    ...activityField(activity),
   };
 }
