@@ -40,7 +40,7 @@ export const SEARCH_UNREADABLE_REASON =
 
 /** Why a root or working directory cannot be resolved. */
 export const SEARCH_UNRESOLVED_REASON =
-  "a search root or its working directory could not be resolved, so the search cannot be judged";
+  "this recursive search's root or working directory could not be resolved, so the search cannot be judged";
 
 /** Why a target inside no allowed root is refused. Names the rule, never the target. */
 export const OUTSIDE_REASON =

@@ -13,20 +13,25 @@ import path from "node:path";
 import { type ParsedArgs, execAction, findArgs, grepArgs, pathArgs } from "./bash-search-args.ts";
 import { commandPrefix, envSplit, envSplitPrefix, shellBody } from "./bash-search-bodies.ts";
 import {
+  changesDirectoryEnvironment,
+  directoryOf,
+  substitutionStep,
+} from "./bash-search-directory.ts";
+import {
   type PipelineInput,
   type PipelineStep,
   emptyPipeline,
   updatePipeline,
 } from "./bash-search-pipeline.ts";
 import { ownedSearchWords } from "./bash-search-wrappers.ts";
-import { type Tok, type Word, lex } from "./write-fence-bash-lex.ts";
+import { type Word, lex } from "./write-fence-bash-lex.ts";
 import {
   commandName,
   operands,
   simpleCommands,
   withoutPlaceholder,
 } from "./write-fence-bash-split.ts";
-import { homeDir, resolveLikeOs } from "./write-fence-path.ts";
+import { homeDir } from "./write-fence-path.ts";
 
 /** The command family owned by the search rule, including its recursive grep forms. */
 export const SEARCH_COMMANDS = [
@@ -90,6 +95,8 @@ interface ParseContext {
   previousWords?: Word[];
   piped?: boolean;
   pipeline?: PipelineInput;
+  /** Here-string input words, retained for the secret-name rule but not argv parsing. */
+  extraWords?: Word[];
 }
 
 /** Preserve wrapper words when a nested body becomes the command being judged. */
@@ -103,39 +110,6 @@ function withCommandWords(read: SearchRead, words: Word[]): SearchRead {
 /** Whether an unresolved wrapper could be hiding one of the owned commands. */
 function hasPotentialSearch(words: Word[]): boolean {
   return words.some((word) => word.dyn || OWNED_COMMANDS.has(commandName(word.text)));
-}
-
-/** Whether a simple command changes the directory environment at runtime. */
-function changesDirectoryEnvironment(words: Word[]): boolean {
-  return words.some((word) => /^(?:HOME|CDPATH)=/.test(word.text));
-}
-
-/** Resolve a directory word without guessing at a dynamic expansion. */
-function directoryOf(word: Word, dir: Dir, env: NodeJS.ProcessEnv): Dir {
-  if (word.dyn) return undefined;
-  const text = word.text;
-  if (!path.isAbsolute(text) && dir === undefined) return undefined;
-  const base = dir ?? path.sep;
-  const absolute = path.isAbsolute(text)
-    ? text
-    : base.endsWith(path.sep)
-      ? base + text
-      : `${base}${path.sep}${text}`;
-  try {
-    return resolveLikeOs(absolute);
-  } catch {
-    return undefined;
-  }
-}
-
-/** The simple-command step containing a substitution's token. */
-function substitutionStep(toks: Tok[], target: number): number {
-  let step = 0;
-  for (let i = 0; i < target; i++) {
-    const token = toks[i];
-    if (token?.kind === "op" && ![">", "<", "dup", "<<", "<<<"].includes(token.text)) step += 2;
-  }
-  return step;
 }
 
 /** Read a command string, following shell bodies and command substitutions. */
@@ -153,6 +127,8 @@ export function readSearchCommands(
   let here: Dir = cwd;
   let base: Dir = cwd;
   let piped = false;
+  let directoryUncertain = false;
+  let orBranch = false;
   let previous: SearchCall | undefined;
   let producer: SearchCall | undefined;
   let previousWords: Word[] = [];
@@ -160,7 +136,7 @@ export function readSearchCommands(
   let lastStep: PipelineStep | undefined;
   const pipeline = emptyPipeline();
   const shellDirs = new Set<string>();
-  const scopes: Array<{ here: Dir; base: Dir; piped: boolean }> = [];
+  const scopes: Array<{ here: Dir; base: Dir; piped: boolean; directoryUncertain: boolean }> = [];
 
   const add = (read: SearchRead): void => {
     parsed &&= read.parsed;
@@ -177,20 +153,27 @@ export function readSearchCommands(
       }
       if (step.text !== ";") openFind = undefined;
       if (step.text === "(") {
-        scopes.push({ here, base, piped });
+        scopes.push({ here, base, piped, directoryUncertain });
         base = here;
         piped = false;
+        orBranch = false;
         previous = undefined;
       } else if (step.text === ")") {
         const saved = scopes.pop();
-        if (saved) ({ here, base, piped } = saved);
+        if (saved) ({ here, base, piped, directoryUncertain } = saved);
+        orBranch = false;
         previous = undefined;
       } else if (step.text === "|" || step.text === "|&") {
-        here = base;
+        here = directoryUncertain ? undefined : base;
+        orBranch = false;
         piped = true;
       } else {
-        if (piped || step.text === "&") here = base;
-        if (step.text === "||" && here !== base) here = undefined;
+        if (piped || step.text === "&") here = directoryUncertain ? undefined : base;
+        if (step.text === "||") {
+          if (here !== base) directoryUncertain = true;
+          orBranch = true;
+        } else orBranch = false;
+        if (directoryUncertain) here = undefined;
         base = here;
         piped = false;
         previous = undefined;
@@ -199,9 +182,12 @@ export function readSearchCommands(
     }
 
     const rawWords = step.simple.words;
+    const extraWords = step.simple.hereStrings ?? [];
     if (changesDirectoryEnvironment(rawWords)) parsed = false;
     const priorWords = previousWords;
-    previousWords = piped ? [...previousWords, ...rawWords] : rawWords;
+    previousWords = piped
+      ? [...previousWords, ...rawWords, ...extraWords]
+      : [...rawWords, ...extraWords];
     const owned = ownedSearchWords(rawWords);
     const words = owned.words;
     if (owned.unresolved && hasPotentialSearch(rawWords)) parsed = false;
@@ -222,7 +208,7 @@ export function readSearchCommands(
     }
     if (openFind !== undefined && rawWords[0]?.dyn !== true && continuesFindExpression(rawWords)) {
       openFind.args.push(...rawWords);
-      openFind.words.push(...rawWords);
+      openFind.words.push(...rawWords, ...extraWords);
       previousWords = openFind.words;
       const extra = parseFindActions(openFind, rawWords, env, depth);
       parsed &&= extra.parsed;
@@ -255,18 +241,30 @@ export function readSearchCommands(
       const destination =
         operands(words.slice(1))[0] ??
         (name === "cd" ? { text: homeDir(env), dyn: false } : undefined);
-      if (
+      const absoluteDestination =
+        destination !== undefined && !destination.dyn && path.isAbsolute(destination.text)
+          ? destination
+          : undefined;
+      if (orBranch || (directoryUncertain && (piped || absoluteDestination === undefined))) {
+        directoryUncertain = true;
+        here = undefined;
+      } else if (directoryUncertain && absoluteDestination !== undefined) {
+        here = directoryOf(absoluteDestination, cmdDir, env);
+        directoryUncertain = here === undefined;
+      } else if (
         destination === undefined ||
         /^[+-]\d/.test(destination.text) ||
         destination.text === "-" ||
         (env.CDPATH !== undefined && env.CDPATH !== "" && !path.isAbsolute(destination.text))
       ) {
+        directoryUncertain = true;
         here = undefined;
       } else here = directoryOf(destination, cmdDir, env);
       previous = undefined;
       continue;
     }
     if (name === "popd") {
+      directoryUncertain = true;
       here = undefined;
       previous = undefined;
       continue;
@@ -303,6 +301,7 @@ export function readSearchCommands(
       previousWords: priorWords,
       piped,
       pipeline: { ...pipeline, roots: [...pipeline.roots] },
+      extraWords,
     });
     parsed &&= read.parsed;
     calls.push(...read.calls);
@@ -464,7 +463,7 @@ function parseCommand(
     parsed &&= extra.parsed;
     calls.push(...extra.calls);
   }
-  return { parsed, calls };
+  return withCommandWords({ parsed, calls }, context.extraWords ?? []);
 }
 
 /** True when a word names a secret-like variable by its case-insensitive suffix. */
