@@ -158,6 +158,8 @@ export const HEADLESS_FEATURES = {
   // #1920 item 2: `work-lean` honours the cycle deadline (`--timeout` and
   // `PI_ENSEMBLE_CYCLE_DEADLINE`) and stops short of it with a result document.
   leanDeadline: true,
+  /** Project verify commands are re-clamped to the cycle deadline at every spawn. */
+  verifyDeadlineBound: true,
   // #1920 item 3: on `PI_ENSEMBLE_HANDOFF_CHANNEL=host` neither reporting step
   // posts and the result carries `handoff.channel: "host"` with the body.
   leanHandoffHost: true,

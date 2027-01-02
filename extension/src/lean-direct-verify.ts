@@ -63,6 +63,7 @@ import { isRosterCommand } from "./lean/verify-suite-command.ts";
 import { tierRunStream } from "./lean/verify-tier-rerun.ts";
 import { VerifyInfraError } from "./lean/verify-types.ts";
 import { trace } from "./trace.ts";
+import { type VerifyDeadlineGate, withVerifyDeadlineGate } from "./verify-deadline-gate.ts";
 
 /** What the direct head's gate observed. Every field is disclosure: none of it routes. */
 export interface DirectVerify extends DirectVerifyMeasures {
@@ -140,16 +141,18 @@ function refused(name: string, reason: string, disclosure?: string): Leg {
 }
 
 /**
- * Run the direct head's gate. Returns telemetry; NEVER routes, and throws only when git cannot read an
- * unprepared run's base — the caller records the answer beside the `direct` step and the run goes to
- * `review` whatever it says.
+ * Run the direct head's gate. Ordinary refusals are telemetry and never route; a verify deadline bound
+ * is infrastructure and hands back with its named timeout. Other git failures keep their existing
+ * direct-step answer.
  *
  * `deps` is `VerifyDeps`'s shape, so a case that drives the ordinary step drives this one through
  * the same seams; the production wiring is `directVerifyDeps()`.
  */
-export async function directVerifyOutcome(
+export const directVerifyOutcome = withVerifyDeadlineGate(directVerifyOutcomeInner);
+
+async function directVerifyOutcomeInner(
   ctx: DirectVerifyCtx,
-  deps: VerifyDeps,
+  deps: VerifyDeps & { deadlineGate: VerifyDeadlineGate },
 ): Promise<DirectVerify> {
   const { repoRoot, issue } = ctx;
   const wt = specifyWorktreePath(repoRoot, issue);
@@ -202,8 +205,7 @@ export async function directVerifyOutcome(
   // The gate's clock (`lean-direct-gate-wall.ts`): the host deadline and any operator wall. Every
   // leg's timeout is what is left of it, and a leg that would start past it records a refusal naming it.
   const clock = gateClock(ctx.run.deadlineMs, ctx.now, ctx.reserveMs);
-  const left = clock.left;
-  const bounded = (): number => Math.max(1, Math.min(timeoutMs, left()));
+  const { exec: projectExec, left, bounded } = deps.deadlineGate.read(clock, timeoutMs);
   // The leg figures ride the run's clock — the same seam the wall's deadline is read on — so the
   // record says WHICH legs ran rather than how fast the host let them run.
   const ledger = legLedger(ctx.now);
@@ -268,7 +270,7 @@ export async function directVerifyOutcome(
   else {
     mark("roster");
     const built = await buildProjectRoster({
-      exec: deps.exec,
+      exec: projectExec,
       repoRoot,
       wt,
       baseSha: ctx.run.baseSha,
@@ -352,7 +354,7 @@ export async function directVerifyOutcome(
       continue;
     }
     mark(name);
-    const one = await runTier(name, cmd, wt, deps.exec, bounded()).catch((err: unknown) => ({
+    const one = await runTier(name, cmd, wt, projectExec, bounded()).catch((err: unknown) => ({
       kind: "infra" as const,
       reason: (err as Error)?.message ?? String(err),
     }));
@@ -366,7 +368,7 @@ export async function directVerifyOutcome(
       legs.push(refused(`verify.${name}`, one.reason));
       continue;
     }
-    const rerun = await tierRunStream(deps.exec, cmd, wt, bounded()).catch(() => undefined);
+    const rerun = await tierRunStream(projectExec, cmd, wt, bounded()).catch(() => undefined);
     // A red whose confirmation the wall cut is still a red the first run saw: said, not dropped.
     if (left() <= 0) {
       legs.push(wallLeg(`verify.${name}`, `the first run was red: ${one.reason}`));
@@ -383,7 +385,7 @@ export async function directVerifyOutcome(
       cmd,
       timeoutMs: bounded(),
       remainingMs: left,
-      exec: deps.exec,
+      exec: projectExec,
     }).catch((err: unknown) => {
       if (err instanceof VerifyInfraError) throw err;
       return undefined;
@@ -450,7 +452,7 @@ export async function directVerifyOutcome(
           template: config.verify.test,
           wt,
           baseSha: ctx.run.baseSha,
-          exec: deps.exec,
+          exec: projectExec,
           left,
           bounded,
         });
@@ -464,6 +466,7 @@ export async function directVerifyOutcome(
     else if (failed.kind === "infra") legs.push(refused("command criteria", String(failed.reason)));
   }
 
+  deps.deadlineGate.throwIfBounded();
   const verdict = directVerdictOf(legs);
   const note = found === undefined ? "" : detectedNote(found.from, verdict, roster);
   const hasPreexisting = Object.keys(preexistingFailures).length > 0;

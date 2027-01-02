@@ -1,0 +1,13 @@
+{
+  "baseCommit": "5ed1f1e90dc39916a58e716d0cba171bdf88a2b9",
+  "deadlineMs": 1700004200000,
+  "allowanceMs": 480000,
+  "calls": [
+    {
+      "cmd": "true",
+      "timeout": 1410000,
+      "maxBuffer": 16777216,
+      "killGroup": true
+    }
+  ]
+}

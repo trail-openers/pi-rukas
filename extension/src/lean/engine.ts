@@ -13,8 +13,7 @@ import { isFullCommitSha } from "../commit-sha.ts";
 import { EXIT } from "../headless/exit-code.ts";
 import { lowerCallerMerge } from "../lean-caller-merge.ts";
 import { startedCaller } from "../lean-caller-verify-args.ts";
-import { reportErroredReview } from "../lean-errored-review-report.ts";
-import { handlerErrorReason } from "../lean-handler-error-reason.ts";
+import { handlerErrorReason, reportHandlerError } from "../lean-handler-error-reason.ts";
 import { runWithSessionRepoRoot } from "../session-repo-root.ts";
 import { trace } from "../trace.ts";
 import {
@@ -156,7 +155,7 @@ export interface Drive {
 }
 
 /** The record writers and report pieces each route into the reporting step needs. */
-type ReportWriters = Parameters<typeof reportErroredReview>[2];
+type ReportWriters = Parameters<typeof reportHandlerError>[0];
 
 function reportWriters(drive: Drive, opts: RunLeanOpts, now: () => number): ReportWriters {
   return {
@@ -296,10 +295,8 @@ async function settle(
     const reason = handlerErrorReason(state, outcome.message);
     // #2667: a `review` that threw over a certified head owes the reporting step the throw would
     // skip; every other state's throw, and an errored review over nothing green, takes the stamp.
-    const reported =
-      state === "review"
-        ? await reportErroredReview(withFacts, reason, reportWriters(drive, opts, now))
-        : undefined;
+    const writers = reportWriters(drive, opts, now);
+    const reported = await reportHandlerError(writers, withFacts, state, outcome.message);
     return reported ?? endRun(drive, withFacts, "handed-back", reason);
   }
   // An outcome the table does not list is a handler bug, whatever the state. The `adopted` pair

@@ -113,4 +113,8 @@ export const HEADLESS_INPUTS_LEAN: readonly HostInput[] = [
   // `leanStepDeadlineBoundEnabled` in lean-step-deadline-bound-switch.ts; the derivation
   // is lean-step-bound.ts and lean/step-budget.ts arms it.
   flag("LEAN_STEP_DEADLINE_BOUND", true),
+  // Clamp each project verify command to the cycle deadline less the handoff allowance, re-read at
+  // every spawn. `0` is the only off value; no deadline or `PI_ENSEMBLE_DISPATCH_CAPS=0` is inert and
+  // disclosed. The reader is `leanVerifyDeadlineBoundEnabled` in verify-deadline-bound-switch.ts.
+  flag("LEAN_VERIFY_DEADLINE_BOUND", true),
 ];

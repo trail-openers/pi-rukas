@@ -27,6 +27,7 @@ import { type DispatchUsageRow, dispatchUsageRow } from "./lean/step-budget.ts";
 import { NO_HOOKS } from "./lean/submodule-reads.ts";
 import { fenceText } from "./lean/text-fence.ts";
 import { traceWarn } from "./trace.ts";
+import { isVerifyDeadlineBoundError } from "./verify-deadline-bound.ts";
 
 /** The review or red `ci`, and the earlier direct delivery, that make this a repair visit. */
 export interface DirectRepairVisit {
@@ -330,6 +331,7 @@ export async function runDirectRepair(
         deps.verifyDeps ?? directVerifyDeps(),
       );
     } catch (err) {
+      if (isVerifyDeadlineBoundError(err)) throw err;
       return {
         verdict: "unknown",
         reason: `direct verify (telemetry only): the gate could not run (${(err as Error).message})`,

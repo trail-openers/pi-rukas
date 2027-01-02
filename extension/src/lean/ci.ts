@@ -35,9 +35,9 @@
  */
 import { attemptsHead } from "../lean-direct-attempts-ready.ts";
 import { landableHead } from "../lean-direct-land.ts";
+import { CI_FULL_TIER, fullTierExcuse, withCiDeadline } from "../verify-ci-deadline.ts";
 import { isBaseConflictReason } from "./ci-base-conflict.ts";
 import type { CiDeps } from "./ci-deps.ts";
-import { CI_FULL_TIER, fullTierExcuse } from "./ci-excuse.ts";
 import type { GlForge } from "./ci-forge-gl.ts";
 import { ciTierBudgetMs } from "./ci-tier-budget.ts";
 import {
@@ -186,7 +186,9 @@ function guardsNeedTier(ctx: HandlerCtx): string {
  * throws rather than falling back to the worktree's — and so does one that has moved
  * since (`assertDiskAtVerifiedHead`).
  */
-export async function ciOutcome(ctx: HandlerCtx, deps: CiDeps): Promise<Outcome> {
+export const ciOutcome = withCiDeadline(ciOutcomeInner);
+
+async function ciOutcomeInner(ctx: HandlerCtx, deps: CiDeps): Promise<Outcome> {
   // The head the direct certificate covers, which is what CI must run against.
   const verified = landableHead(ctx.steps) ?? attemptsHead(ctx.steps);
   if (verified === undefined)

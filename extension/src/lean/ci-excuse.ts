@@ -1,5 +1,5 @@
+import { verifyDeadlineRemainingMs } from "../verify-deadline-bound.ts";
 import type { CiDeps } from "./ci-deps.ts";
-import { handoffAllowanceMs } from "./deadline.ts";
 import type { HandlerCtx } from "./engine.ts";
 /**
  * lean/ci-excuse — a red FULL tier whose every failure line the base commit also printed.
@@ -68,12 +68,12 @@ export async function fullTierExcuse(opts: {
     issue: ctx.issue,
     cmd: full,
     timeoutMs,
-    remainingMs: () => {
-      const deadline = ctx.run.deadlineMs;
-      return deadline === undefined
-        ? timeoutMs
-        : Math.max(0, Math.floor(deadline - ctx.now() - handoffAllowanceMs()));
-    },
+    remainingMs: () =>
+      verifyDeadlineRemainingMs(
+        { deadlineMs: ctx.run.deadlineMs, now: ctx.now },
+        timeoutMs,
+        "ci full tier base probe",
+      ),
     exec: deps.exec,
   });
   if (probe.status === "unusable" && probe.infrastructure === true)

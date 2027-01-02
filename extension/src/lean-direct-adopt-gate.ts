@@ -23,6 +23,7 @@ import type { HandlerCtx } from "./lean/engine.ts";
 import type { ReviewDeps } from "./lean/review-args.ts";
 import { ReviewInfraError } from "./lean/review-errors.ts";
 import { specifyBranch } from "./lean/specify-tree.ts";
+import { isVerifyDeadlineBoundError } from "./verify-deadline-bound.ts";
 
 /** The gate's ctx in the ordinary shape: the run's facts, at the head the review judged. */
 const gateCtx = (ctx: HandlerCtx) => ({
@@ -42,8 +43,9 @@ const gateCtx = (ctx: HandlerCtx) => ({
 
 /**
  * Run the direct gate over the head, the review's own executed reading of the bytes it judged.
- * Never throws: a gate the harness could not run is the `unknown` refusal its legs record, and an
- * `unknown` withholds the certificate like any other refusal. The review takes it through
+ * Ordinary gate failures become the `unknown` refusal their legs record, and an `unknown` withholds
+ * the certificate like any other refusal. A verify deadline bound remains infrastructure and
+ * propagates. The review takes it through
  * {@link preChildReads}, the one pre-child read the adoption owes.
  */
 async function adoptGateRun(ctx: HandlerCtx, deps: ReviewDeps): Promise<DirectVerifyRecord> {
@@ -51,10 +53,13 @@ async function adoptGateRun(ctx: HandlerCtx, deps: ReviewDeps): Promise<DirectVe
     exec: deps.exec,
     loadConfig: deps.loadConfig,
     fetchIssueBody: deps.fetchIssueBody,
-  }).catch((err: unknown) => ({
-    verdict: "unknown" as const,
-    reason: `the adopted head's gate could not run: ${(err as Error)?.message ?? String(err)}`,
-  }));
+  }).catch((err: unknown) => {
+    if (isVerifyDeadlineBoundError(err)) throw err;
+    return {
+      verdict: "unknown" as const,
+      reason: `the adopted head's gate could not run: ${(err as Error)?.message ?? String(err)}`,
+    };
+  });
   return buildDirectVerify(read);
 }
 

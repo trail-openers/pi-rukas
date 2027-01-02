@@ -70,6 +70,11 @@ import { type Proof, TEST_TIMEOUT_MS, runTestFile } from "./lean/specify-proof.t
 import { resetWorktreeToBase } from "./lean/specify-reset.ts";
 import { type DispatchUsageRow, dispatchUsageRow } from "./lean/step-budget.ts";
 import { trace, traceWarn } from "./trace.ts";
+import {
+  isVerifyDeadlineBoundError,
+  verifyDeadlineBoundMs,
+  verifyDeadlineExec,
+} from "./verify-deadline-bound.ts";
 
 /** Why the step fell through when no attempt left a non-test change. */
 export const ATTEMPTS_FELL_EMPTY = "no attempt left a change";
@@ -186,6 +191,7 @@ export async function runAttempts(
   const cross = tree("cross");
   const rows: DispatchUsageRow[] = [];
   const exec = execWithSignal(deps.exec, ctx.signal);
+  const crossExec = verifyDeadlineExec({ deadlineMs: ctx.run.deadlineMs, now: ctx.now }, deps.exec);
   // The protected paths the commit's fold took back (#3269), said on either verdict.
   let takenBack: string[] = [];
   const takenBackField = () => (takenBack.length === 0 ? {} : { takenBack });
@@ -311,17 +317,22 @@ export async function runAttempts(
         // The other attempt contributes its complete change, including its test-side files. The
         // tests being judged are then overlaid, so a shared path has the intended bytes.
         layCell(cross, tests, change);
-        return await runAttemptFiles(
+        const result = await runAttemptFiles(
           tests.run,
           async (file) => {
             const timeoutMs = attemptTestTimeoutMs(ctx);
             if (timeoutMs === undefined) {
+              verifyDeadlineBoundMs(
+                { deadlineMs: ctx.run.deadlineMs, now: ctx.now },
+                1,
+                "verify project command",
+              );
               crossStopped = true;
               unverified ??=
                 "the cross-check ran out of time before the direct gate's deadline reserve";
               throw new Error("no deadline room remains for the cross-check");
             }
-            return await runTestFile(deps.exec, {
+            return await runTestFile(crossExec.exec, {
               wt: cross,
               template,
               file,
@@ -333,7 +344,11 @@ export async function runAttempts(
               `lean/direct attempts: ${where} cell error on ${file}: ${proof.kind} — ${proof.detail}`,
             ),
         );
+        crossExec.throwIfBounded();
+        return result;
       } catch (err) {
+        if (isVerifyDeadlineBoundError(err)) throw err;
+        crossExec.throwIfBounded();
         trace(`lean/direct attempts: ${where} cell could not run: ${errorMessage(err)}`);
         return "error";
       } finally {
@@ -443,6 +458,7 @@ export async function runAttempts(
         deps.verifyDeps ?? directVerifyDeps(),
       );
     } catch (err) {
+      if (isVerifyDeadlineBoundError(err)) throw err;
       verify = {
         verdict: "unknown",
         reason: recordWhy(`the gate could not run (${(err as Error).message})`),
