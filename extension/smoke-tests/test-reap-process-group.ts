@@ -33,12 +33,17 @@ function groupChild(source: string): { child: ReturnType<typeof spawn>; pid: num
 }
 
 function assertSessionScan(pid: number, label: string): void {
-  const args = psCalls.flat();
-  assert(
-    args.includes("-s") && args.includes(String(pid)),
-    `${label}: ps selects the child session`,
-  );
-  assert(args.includes("-e") && !args.includes("-eo"), `${label}: ps includes detached processes`);
+  assert(psCalls.length > 0, `${label}: ps was called`);
+  for (const args of psCalls) {
+    assert(
+      args.length === 4 &&
+        args[0] === "-s" &&
+        args[1] === String(pid) &&
+        args[2] === "-o" &&
+        args[3] === "pid=,sid=,stat=",
+      `${label}: ps selects only the child session`,
+    );
+  }
 }
 
 function cleanup(child: ReturnType<typeof spawn>): void {
