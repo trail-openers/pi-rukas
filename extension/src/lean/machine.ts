@@ -162,7 +162,8 @@ export function next(run: LeanRun, outcome: Outcome): Transition {
           return to(run, attemptsOf(run.steps) === undefined ? "land" : "handback");
         case "red":
           // A check that failed twice at the head buys a repair, as a proven finding does, and by the same
-          // count. `ciFailed` is written since that route exists, so an older log keeps its handback.
+          // count. `ciFailed` is written since that route exists, so an older log keeps its handback. `ci`
+          // leaves it off a red whose repair could not finish before the deadline (#3502).
           if (outcome.ciFailed === true && mayRepair(run))
             return viaBuild(run, "direct", undefined, { reviewDone: false });
           return to(run, "handback");

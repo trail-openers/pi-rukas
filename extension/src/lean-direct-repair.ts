@@ -16,7 +16,12 @@ import {
   projectProtected,
   protectedPromptBlock,
 } from "./lean-direct-prompt.ts";
-import { fixRoundOutOfTime, repairChildMs } from "./lean-direct-repair-room.ts";
+import {
+  FIX_ROUND_CUT,
+  fixRoundOutOfTime,
+  fixRoundRoomOutOfTime,
+  repairChildMs,
+} from "./lean-direct-repair-room.ts";
 import { directWriteFence } from "./lean-direct-step.ts";
 import type { DirectStepDeps } from "./lean-direct-step.ts";
 import { buildDirectTakenBack } from "./lean-direct-taken-back.ts";
@@ -351,17 +356,19 @@ export async function runDirectRepair(
   if (killed()) return fellKilled();
   // A red the repair caused gets the one fix round a red of the first attempt gets, by the same rule:
   // a slip of formatting or a missing field is no reason to spend a whole review and repair on.
-  const { deadlineMs } = ctx.run;
-  const room =
-    deadlineMs === undefined ||
-    deadlineMs - ctx.now() - directGateReserveMs(deadlineMs, ctx.now()) > 0;
   const wasCut = verify.wallCut === true || gateWasCut(verify.reason);
   // Its gate starts after one more child like the repair's and must hold what the gate that just ran took;
-  // a fix round whose gate is cut delivers a head nobody could judge, so the red stands as it is.
-  const fixable = room && directGateFixSkip(verify, wasCut) === undefined;
-  const late = fixable
-    ? fixRoundOutOfTime(ctx, verify.legSeconds, repairChildMs(dispatches))
-    : undefined;
+  // a fix round whose gate is cut delivers a head nobody could judge, so the red stands as it is. Eligibility
+  // is decided before the older room guard: every eligible red reaches the time check, even when that guard
+  // suppresses the round, so the repair's reason can say why (#3502). The guard still decides routing.
+  const fixSkip = directGateFixSkip(verify, false);
+  const roomSkip = fixRoundRoomOutOfTime(ctx);
+  const fixable = roomSkip === undefined && fixSkip === undefined && !wasCut;
+  const late =
+    fixSkip === undefined
+      ? (fixRoundOutOfTime(ctx, verify.legSeconds, repairChildMs(dispatches)) ??
+        (wasCut ? FIX_ROUND_CUT : roomSkip))
+      : undefined;
   if (late !== undefined) traceWarn(`lean/direct: ${late}`);
   if (fixable && late === undefined) {
     // The repair stands whatever becomes of this child; what it left on the tree is folded all the same.

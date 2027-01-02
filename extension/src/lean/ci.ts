@@ -35,6 +35,7 @@
  */
 import { attemptsHead } from "../lean-direct-attempts-ready.ts";
 import { landableHead } from "../lean-direct-land.ts";
+import { reviewOutOfTime } from "../lean-direct-repair-room.ts";
 import { isBaseConflictReason } from "./ci-base-conflict.ts";
 import type { CiDeps } from "./ci-deps.ts";
 import { CI_FULL_TIER, fullTierExcuse } from "./ci-excuse.ts";
@@ -169,6 +170,21 @@ function ciRed(opts: {
   };
 }
 
+/**
+ * A red that would buy a repair (`ciFailed`, routed by `lean/machine.ts`), asked first whether that repair
+ * could finish before the run's deadline, by the same room a review's repair is asked (#3502). When it
+ * could not, the red buys none: it is recorded without `ciFailed`, so the run hands back, and its reason
+ * ends with the `no repair` line that says why.
+ */
+function repairRed(
+  ctx: HandlerCtx,
+  opts: { reason: string; tiers: readonly string[] },
+): Outcome & { red: RedRecord } {
+  const late = reviewOutOfTime(ctx);
+  if (late === undefined) return ciRed({ ...opts, ciFailed: true });
+  return ciRed({ ...opts, reason: clipReason(`${opts.reason}\n${late}`) });
+}
+
 /** The derived contract's regression guards, which only the full tier enforces, as the
  * clause that makes them the reason a tier is needed — or nothing when there are none. */
 function guardsNeedTier(ctx: HandlerCtx): string {
@@ -255,17 +271,18 @@ export async function ciOutcome(ctx: HandlerCtx, deps: CiDeps): Promise<Outcome>
     // arm where that is already established above.
     forge as GlForge,
   );
+  // Only a failed check buys a repair: every other reason is about the PR, not about what CI found in
+  // the head. The checks the run's own contract exercises are the ones a red pipeline answers for;
+  // which single row refused is the forge's sentence, not a criterion.
+  if (checks?.startsWith(CHECKS_FAILED) === true)
+    return repairRed(ctx, { reason: checks, tiers: [CI_FULL_TIER] });
   if (checks !== undefined)
     return ciRed({
       reason: checks,
-      // The checks the run's own contract exercises are the ones a red pipeline answers
-      // for; which single row refused is the forge's sentence, not a criterion.
       tiers: [CI_FULL_TIER],
       ...(checks === NO_CHECKS_REASON || isBaseConflictReason(checks)
         ? { ciNotRun: true as const }
         : {}),
-      // Every other reason is about the PR, not about what CI found in the head.
-      ...(checks.startsWith(CHECKS_FAILED) ? { ciFailed: true as const } : {}),
     });
 
   // The disk is read AGAIN, immediately before the tier, because the tier runs
@@ -311,12 +328,11 @@ export async function ciOutcome(ctx: HandlerCtx, deps: CiDeps): Promise<Outcome>
   // A refusal says why on the red, so a hand-back on a red the base also had reads differently from a
   // probe that never ran; the appended line is re-clipped with the rest.
   if (excuse.kind === "refused")
-    return ciRed({
+    return repairRed(ctx, {
       reason: clipReason(
         `${tier.reason}\nbase excuse refused: ${oneLine(excuse.why, EXCUSE_WHY_CHARS)}`,
       ),
       tiers: [CI_FULL_TIER],
-      ciFailed: true,
     });
   const record = excuse.record;
   return {
