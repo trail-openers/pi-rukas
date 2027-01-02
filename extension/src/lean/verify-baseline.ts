@@ -67,20 +67,27 @@ export function tierObserved(ran: unknown): boolean {
   );
 }
 
-/** Run one tier's command and return its exit code, `undefined` for a clean exit. */
+/** Run one tier and preserve whether the executor rejected it; a resolved result has no exit code on success. */
 async function tierCode(
   exec: VerifyExec,
   cmd: string,
   cwd: string,
   timeoutMs: number,
-): Promise<unknown> {
-  return await exec(cmd, {
-    cwd,
-    timeout: timeoutMs,
-    maxBuffer: 16 * 1024 * 1024,
-    killGroup: true,
-    env: projectCommandEnv(process.env, cwd),
-  }).catch((err: unknown) => err);
+): Promise<{ ran: unknown; rejected: boolean }> {
+  try {
+    return {
+      ran: await exec(cmd, {
+        cwd,
+        timeout: timeoutMs,
+        maxBuffer: 16 * 1024 * 1024,
+        killGroup: true,
+        env: projectCommandEnv(process.env, cwd),
+      }),
+      rejected: false,
+    };
+  } catch (err) {
+    return { ran: err, rejected: true };
+  }
 }
 
 /**
@@ -167,8 +174,10 @@ export async function probeTierAtBase(opts: {
   issue: number;
   cmd: string;
   timeoutMs: number;
-  /** Time left to the run deadline, read immediately before the project setup hook. */
+  /** Time left to the run deadline, read before the hook and before a link-only pre-dispatch tier. */
   remainingMs?: () => number;
+  /** Force dependency links only; the pre-dispatch check must not execute a project setup hook. */
+  useBaseSetupHook?: boolean;
   exec: VerifyExec;
 }): Promise<BaseProbe & { stream?: string; exitCode?: number }> {
   const { repoRoot, baseSha, cmd, timeoutMs, exec, remainingMs } = opts;
@@ -204,7 +213,8 @@ export async function probeTierAtBase(opts: {
     let dependencyProblem: string | undefined;
     let symlinkProblem: string | undefined;
     const hook = path.join(repoRoot, WORKTREE_SETUP_HOOK);
-    const viaHook = leanBaselineBaseSetupEnabled() && existsSync(hook);
+    const viaHook =
+      opts.useBaseSetupHook !== false && leanBaselineBaseSetupEnabled() && existsSync(hook);
     if (viaHook) {
       const hookTimeoutMs = Math.floor(
         Math.min(timeoutMs, remainingMs?.() ?? timeoutMs, WORKTREE_SETUP_TIMEOUT_MS),
@@ -284,18 +294,29 @@ export async function probeTierAtBase(opts: {
         };
       }
     }
+    // The pre-dispatch link-only probe must also pay provisioning out of the run's deadline.
+    const linkOnlyDeadline =
+      opts.useBaseSetupHook === false ? Math.floor(remainingMs?.() ?? timeoutMs) : undefined;
+    if (linkOnlyDeadline !== undefined && linkOnlyDeadline < 1)
+      return {
+        status: "unknown",
+        reason: "the cycle deadline has no room for the base fast tier",
+      };
     trace(`lean/verify: baseline probe — running \`${cmd}\` at base ${baseSha.slice(0, 12)}`);
-    // Provisioning consumes the same run budget as the tier. The symlink-only path keeps its
-    // original bound and does not read the deadline at all.
+    // Provisioning consumes the same run budget as the tier. The ordinary symlink-only path keeps
+    // its original bound; the pre-dispatch path re-reads the deadline after provisioning.
     const tierTimeoutMs = viaHook
       ? Math.max(0, Math.min(timeoutMs, Math.floor(remainingMs?.() ?? timeoutMs)))
-      : timeoutMs;
-    const ran = await withShellTier(cmd, abs, (command) =>
+      : linkOnlyDeadline === undefined
+        ? timeoutMs
+        : Math.max(1, Math.min(timeoutMs, linkOnlyDeadline));
+    const execution = await withShellTier(cmd, abs, (command) =>
       tierCode(exec, command, abs, tierTimeoutMs),
     );
+    const ran = execution.ran;
     const verdict: BaseProbe =
       dependencyProblem === undefined
-        ? classifyBaseRun(ran)
+        ? classifyBaseRun(ran, execution.rejected)
         : {
             status: "unknown",
             reason: `the base checkout's dependencies were not confirmed (${dependencyProblem}), so its tier result is not a base colour`,
@@ -332,7 +353,11 @@ export async function probeTierAtBase(opts: {
  * the executor's message is a harness speaking, not a gate. The three no-colour families name
  * which, because the operator fixes different things.
  */
-export function classifyBaseRun(ran: unknown): BaseProbe {
+export function classifyBaseRun(
+  ran: unknown,
+  /** Whether the executor rejected; a resolved result has no exit code on success. */
+  rejected = ran instanceof Error,
+): BaseProbe {
   if (!tierObserved(ran)) {
     const e = ran as { overflow?: string };
     return {
@@ -343,6 +368,9 @@ export function classifyBaseRun(ran: unknown): BaseProbe {
           : "the base run was killed, timed out, or could not be started",
     };
   }
+  // A rejection with no numeric status is not a successful run, even when it carried output.
+  if (rejected && tierExitCode(ran) === undefined)
+    return { status: "unknown", reason: "the base run returned no exit status" };
   // Observed and exited 0: the base passes this tier.
   if (tierExitCode(ran) === undefined) return { status: "green" };
   const e = ran as {

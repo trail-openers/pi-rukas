@@ -136,6 +136,10 @@ export async function gate(
      *  resolves with no exit code, which the base probe reads as a clean exit, i.e. a tier the base
      *  passed, which is an oracle. */
     tierRedAtBase?: boolean;
+    /** Answers for the pre-dispatch base fast-tier probes, in order. Absent is one green probe. */
+    baseVerify?: Answer[];
+    /** Fixture mutant: disable the pre-check through its existing switch. */
+    skipBaseVerify?: boolean;
   } = {},
 ): Promise<{
   runs: string;
@@ -160,6 +164,10 @@ export async function gate(
   roster: Partial<DirectRoster>;
   /** The direct step's outcome, as the engine recorded it (dispatch rows, head, reason). */
   outcome: Partial<Outcome>;
+  /** The same direct outcome read back from the durable run record. */
+  reloadedOutcome: Record<string, unknown>;
+  /** The reporting step's recorded comment, when the run handed back. */
+  handback: Record<string, unknown>;
   /** Every brief the step's children were given, one per dispatch. */
   prompts: string[];
   /** The worktree the run owns — the seat's own tree, which its brief must name. */
@@ -168,6 +176,8 @@ export async function gate(
   head: string;
 }> {
   const seen: Leg[] = [];
+  const fastCommand = opts.verify?.fast ?? "lint";
+  let baseVerifyIndex = 0;
   let reruns = 0;
   let baseCheckouts = 0;
   /** The argv of every call the stub answered, in the order it saw them. */
@@ -186,28 +196,35 @@ export async function gate(
     }
     argvSeen.push(argv === undefined ? [cmd] : [...argv]);
     const cwd = String(o.cwd);
-    const kind = argv !== undefined ? "roster" : cmd === "lint" ? "fast" : "full";
+    const kind = argv !== undefined ? "roster" : cmd === fastCommand ? "fast" : "full";
     const leg = `${kind}@${cwd.endsWith("-base") ? "base" : "head"}` as Leg;
+    // The pre-dispatch probes precede every head leg. Later base probes belong to the head gate.
+    const precheck = leg === "fast@base" && !seen.includes("fast@head");
     // How many times this leg has already been asked: the attempt's gate is the first pass at every
     // leg, and everything from the second is the re-gate the fix round bought. Counted BEFORE the leg
     // is recorded, or the attempt's own first ask would read as a re-gate's.
     // The roster asks a red head once more, straight after its base run (`verify-roster.ts`). That ask
     // gives the head's last answer again unless the row says otherwise, and `reruns` counts it, not `runs`.
     const rerun = leg === "roster@head" && seen.at(-1) === "roster@base";
-    const passes = seen.filter((l) => l === leg).length - (rerun ? 1 : 0);
+    const passes =
+      seen.filter((l) => l === leg).length -
+      (leg === "fast@base" ? baseVerifyIndex : 0) -
+      (rerun ? 1 : 0);
     if (rerun) reruns += 1;
     else seen.push(leg);
     // The first head run leaves a file behind; a rerun that still finds it stays red.
     const left = path.join(cwd, "left-by-the-first-run.txt");
     const stale = rerun && existsSync(left);
     if (leg === "roster@head" && !rerun && opts.rerun !== undefined) writeFileSync(left, "x");
-    const a = answers[leg] ?? {};
+    const a = precheck ? (opts.baseVerify?.[baseVerifyIndex] ?? {}) : (answers[leg] ?? {});
+    if (precheck) baseVerifyIndex += 1;
     // A row that says its tier was red at the base too answers the base probe RED, so the gate reads that
     // red as the mainline's and does not attribute it to the run. Without a word, the harness's green legs
     // resolve with no exit code, which the base probe's own reader takes for a clean exit — and a tier
     // that the base PASSED is a red the run broke, which is an oracle for the fix round. A row whose whole
     // point is that no oracle exists must say so here.
-    const tierRedAtBase = opts.tierRedAtBase === true && leg === "fast@base";
+    const tierRedAtBase =
+      opts.tierRedAtBase === true && leg === "fast@base" && !precheck;
     // A row that declares only the HEAD roster run is a red-head row: the base leg the gate then runs
     // is the same ask of the same project, so it answers with the head's answer — the report a real
     // runner writes is whatever it writes, and the row's assertion is about the ASK, not the verdict.
@@ -216,8 +233,9 @@ export async function gate(
     // On the rounds after the attempt's own gate, the round's own answer comes first: the same leg
     // asked at a head whose seat has repaired the source is a different run, and a row that says what
     // the re-gate saw must be believed.
-    const primary =
-      (rerun && !stale ? opts.rerun : undefined) ??
+    const primary = precheck
+      ? a
+      : (rerun && !stale ? opts.rerun : undefined) ??
       (passes > 0 ? opts.after?.[leg] : undefined) ??
       (leg === "roster@base" && answers[leg] === undefined ? (answers["roster@head"] ?? {}) : a);
     const answered =
@@ -316,7 +334,11 @@ export async function gate(
     return { stdout: a.out ?? "", stderr: "" };
   };
   const ran = await withEnv(
-    { PI_ENSEMBLE_LEAN_DIRECT_FIRST: "1", PI_ENSEMBLE_LEAN_PROJECT_ROSTER: "1" },
+    {
+      PI_ENSEMBLE_LEAN_DIRECT_FIRST: "1",
+      PI_ENSEMBLE_LEAN_PROJECT_ROSTER: "1",
+      ...(opts.skipBaseVerify === true ? { PI_ENSEMBLE_DEVELOP_BASELINE_PROBE: "0" } : {}),
+    },
     () =>
       runDirectCase({
         turns: [
@@ -400,6 +422,13 @@ export async function gate(
     legsAfter,
     reloaded: of(loadRun(ran.repoRoot, ON_ISSUE)?.steps),
     outcome: directOutcome(ran.result.run.steps),
+    reloadedOutcome: (loadRun(ran.repoRoot, ON_ISSUE)?.steps.find((s) => s.state === "direct")
+      ?.outcome ?? {}) as Record<string, unknown>,
+    handback:
+      (ran.result.run.steps.find((s) => s.state === "handback")?.outcome ?? {}) as Record<
+        string,
+        unknown
+      >,
     prompts: ran.prompts,
     wt: ran.wt,
     head: ran.head,
@@ -441,7 +470,12 @@ export function checkRow(
       .replace(/\s*\n\s*/g, " | ")
       .slice(0, 200)})`,
   );
-  assert(r.runs === runs, `(${name}) runs: ${runs} (got ${r.runs})`);
+  const expectedRuns =
+    (r.outcome.directBaseVerify as { status?: string } | undefined)?.status === "green" &&
+    !runs.startsWith("fast@base")
+      ? `fast@base ${runs}`
+      : runs;
+  assert(r.runs === expectedRuns, `(${name}) runs: ${expectedRuns} (got ${r.runs})`);
   assert(
     r.verify.fullSatisfied === full,
     `(${name}) fullSatisfied ${String(full)} (got ${String(r.verify.fullSatisfied)})`,

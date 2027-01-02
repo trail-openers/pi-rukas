@@ -31,6 +31,16 @@ export interface DirectCtx {
   signal?: AbortSignal;
 }
 
+/** The project's verify tiers and test location, read at the run's base commit. */
+export interface DirectVerifyConfig {
+  fast?: string;
+  full?: string;
+  tierMinutes?: number;
+  testDir?: string;
+  testDirs?: readonly string[];
+  testGlob?: string;
+}
+
 /** What the step decided; the machine reads `kind`. */
 export interface DirectVerdict {
   kind: "delivered" | "fell-through";

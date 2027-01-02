@@ -1,4 +1,5 @@
 import { attemptsProblem } from "../lean-direct-attempts.ts";
+import { directBaseVerifyProblem } from "../lean-direct-base-verify-record.ts";
 import { directFellCauseProblem } from "../lean-direct-fell-cause.ts";
 import {
   directMovedProblem,
@@ -35,6 +36,7 @@ export const RECORD_RULES: Readonly<Record<string, RecordRule>> = {
   commandCriteria: commandCriteriaProblem,
   commandNotRunnable: commandNotRunnableProblem,
   directVerify: directVerifyProblem,
+  directBaseVerify: directBaseVerifyProblem,
   ticketReview: ticketReviewProblem,
   directMoved: directMovedProblem,
   proofBlocking: proofBlockingProblem,

@@ -1,4 +1,5 @@
 import type { AttemptsRecord } from "../lean-direct-attempts.ts";
+import type { DirectBaseVerifyRecord } from "../lean-direct-base-verify-record.ts";
 import type { DirectReviewFields } from "../lean-direct-certificate.ts";
 import type { DirectFellCause } from "../lean-direct-fell-cause.ts";
 import type { DirectVerifyRecord, TicketReviewRecord } from "../lean-direct-fields.ts";
@@ -31,6 +32,8 @@ export interface Outcome extends DirectReviewFields, RefusalFields, UnpreparedFi
   /** `direct` only: what the delivered head's own gate saw, as disclosure and never as a verdict.
    *  It licenses no green and clears no marker. `lean-direct-fields.ts`. */
   directVerify?: DirectVerifyRecord;
+  /** `direct` only: the pre-dispatch base fast-tier observation and its measured cost. */
+  directBaseVerify?: DirectBaseVerifyRecord;
   /** `direct` only: the two whole-change reviews and their one correction round. */
   ticketReview?: TicketReviewRecord;
   /** `direct` only: the commit the attempt's fold made and the step delivered. Not `publishedHead`

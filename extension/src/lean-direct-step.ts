@@ -9,7 +9,7 @@ import { directGateFixPrompt, directGateFixSkip } from "./lean-direct-gate-fix-p
 import { directGateReserveMs, gateClock, gateWasCut } from "./lean-direct-gate-wall.ts";
 import { directFinisherPrompt, directPrompt, projectProtected } from "./lean-direct-prompt.ts";
 import { takenBackCollector } from "./lean-direct-taken-back.ts";
-import type { DirectCtx, DirectVerdict } from "./lean-direct-types.ts";
+import type { DirectCtx, DirectVerdict, DirectVerifyConfig } from "./lean-direct-types.ts";
 import { directVerifyDeps, directVerifyOutcome } from "./lean-direct-verify.ts";
 import type { DirectVerify } from "./lean-direct-verify.ts";
 import { type TicketReviewRecord, reviewDirect } from "./lean-ticket-review.ts";
@@ -50,8 +50,8 @@ export interface DirectConfig {
   checkCommands?: readonly string[];
   /** The project's configured protected globs. */
   protectedPaths?: readonly string[];
-  /** The project's test location, for the direct gate and attempts mode. */
-  verify: { testDir?: string; testDirs?: readonly string[]; testGlob?: string };
+  /** The project's verify tiers and test location, for the direct gate and attempts mode. */
+  verify: DirectVerifyConfig;
   /** The run's `build` budget row, as the loader validated it (see `lean/config.ts`): the arms
    *  the child is bought with. */
   buildRow?: Partial<Record<"turns" | "tokens" | "minutes", number>>;

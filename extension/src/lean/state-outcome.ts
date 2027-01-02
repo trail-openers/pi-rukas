@@ -12,6 +12,7 @@
 import { isFullCommitSha } from "../commit-sha.ts";
 import { redactClip } from "../decision-log.ts";
 import { attemptsField } from "../lean-direct-attempts.ts";
+import { directBaseVerifyField } from "../lean-direct-base-verify-record.ts";
 import {
   directCertificateField,
   directFindingsField,
@@ -133,6 +134,7 @@ const OWNER_OF_FIELD: Readonly<Record<string, LeanState | readonly LeanState[]>>
   notConfigured: "ready",
   // Both recorded by the `direct` step alone.
   directVerify: "direct",
+  directBaseVerify: "direct",
   ticketReview: "direct",
   directHead: "direct",
   // #2929 — `--adopt`: the one seeded direct outcome. The verb's entry check resolved the head and
@@ -408,5 +410,7 @@ export function buildOutcome(oc: Record<string, unknown>, state?: LeanState): Ou
     ...derivedSpecOutcomeFields(oc),
     ...refusalFields(oc),
     ...unpreparedFields(oc),
+    // Keep the pre-dispatch disclosure after every pre-existing field; older records keep their order.
+    ...directBaseVerifyField(oc),
   };
 }

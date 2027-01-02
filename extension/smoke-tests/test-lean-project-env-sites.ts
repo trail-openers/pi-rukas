@@ -21,6 +21,7 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { execp } from "../src/exec.ts";
+import { preDispatchBaseVerify } from "../src/lean-direct-base-verify.ts";
 import { commandLeg } from "../src/lean-direct-command.ts";
 import { proveFinding } from "../src/lean-direct-proof-review-checks.ts";
 import { runHookProvisioning } from "../src/lean-project-provision.ts";
@@ -313,6 +314,19 @@ await withFakeLogin(() =>
   }),
 );
 judge("baseline");
+await withFakeLogin(() =>
+  preDispatchBaseVerify({
+    repoRoot: wt,
+    issue: 7,
+    baseSha,
+    deadlineMs: undefined,
+    now: Date.now,
+    exec,
+    timeoutMs: 60_000,
+    loadConfig: async () => ({ verify: { fast: `sh ${dump} predispatch` } }),
+  }),
+);
+judge("predispatch");
 await withFakeLogin(() =>
   runEditedBaseVersions({
     exec,

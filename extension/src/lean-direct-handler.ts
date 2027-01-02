@@ -1,9 +1,10 @@
 /**
  * lean-direct-handler — the engine's `direct` step: read the tree, run the attempt, write the verdict.
  *
- * `lean-direct-step.ts` holds the algorithm (dispatch, fold, telemetry gate); this file holds the two
- * things only the engine can supply: the contract the attempt is made against, re-read through the
- * SAME accessor every later step uses, and the record fields the outcome carries. Nothing here
+ * `lean-direct-step.ts` holds the algorithm (dispatch, fold, telemetry gate). Before a child is bought
+ * this file checks the base commit's fast tier, so a confirmed baseline-red falls through without one.
+ * This file holds the two things only the engine can supply: the contract the attempt is made against,
+ * re-read through the SAME accessor every later step uses, and the record fields the outcome carries. Nothing here
  * decides where the run goes — `machine.ts` reads `kind` and routes.
  *
  * The step THROWS only for infrastructure that leaves no tree to fall through from: an unsafe ref, a
@@ -21,12 +22,14 @@
  * `direct`, because a developer went on the wire. The finisher and the gate-fix child are not billed again
  * (`lean-direct-step.ts`).
  */
+import { execWithSignal } from "./exec-cancel.ts";
 import { execp } from "./exec.ts";
+import { preDispatchBaseVerify } from "./lean-direct-base-verify.ts";
 import { DIRECT_FELL_KILLED, directKilled } from "./lean-direct-cancel.ts";
 import { ciFailure } from "./lean-direct-ci-failure.ts";
 import { buildDirectVerify } from "./lean-direct-fields.ts";
 import { directGateReserveMs } from "./lean-direct-gate-wall.ts";
-import { directRepairVisit, runDirectRepair } from "./lean-direct-repair.ts";
+import { assertDeliveredHead, directRepairVisit, runDirectRepair } from "./lean-direct-repair.ts";
 import { DIRECT_FELL_EMPTY, runDirectAttempt } from "./lean-direct-step.ts";
 import type { DirectStepDeps } from "./lean-direct-step.ts";
 import { buildDirectTakenBack } from "./lean-direct-taken-back.ts";
@@ -51,6 +54,7 @@ import {
   specifyWorktreePath,
 } from "./lean/specify-tree.ts";
 import type { Outcome } from "./lean/state.ts";
+import type { VerifyExec } from "./lean/verify-types.ts";
 import { spawnSpecialist } from "./spawn.ts";
 import { traceWarn } from "./trace.ts";
 import type { DispatchSpec } from "./types.ts";
@@ -68,6 +72,74 @@ const MINUTE_MS = 60_000;
  * from. A tree that is simply MISSING is created, not a fault.
  */
 export async function directOutcome(ctx: HandlerCtx, deps: DirectStepDeps): Promise<Outcome> {
+  const killed = (): boolean => directKilled(ctx.signal);
+  if (killed()) return { kind: "fell-through", reason: DIRECT_FELL_KILLED };
+  // Keep the branch refusal ahead of any project command, just as the unwrapped step has it.
+  try {
+    assertSafeRef(specifyBranch(ctx.run.branch, ctx.issue));
+  } catch (err) {
+    throw new Error((err as Error).message);
+  }
+  // A repair must still be at its delivered head before a red base can park the run.
+  const repair = directRepairVisit(ctx.steps, ctx.stepKey);
+  if (repair !== undefined)
+    await assertDeliveredHead(
+      deps,
+      repair,
+      specifyBranch(ctx.run.branch, ctx.issue),
+      specifyWorktreePath(ctx.repoRoot, ctx.issue),
+    );
+  // The pre-check and the attempt share ONE base-config read, including a rejection.
+  let configurePromise: ReturnType<DirectStepDeps["configure"]> | undefined;
+  const configure = () => {
+    configurePromise ??= deps.configure();
+    return configurePromise;
+  };
+  const base =
+    deps.buildAttempts >= deps.maxBuildAttempts
+      ? {
+          status: "skipped" as const,
+          runs: 0,
+          seconds: 0,
+          reason: "direct base fast check skipped: no build round remains",
+        }
+      : await preDispatchBaseVerify({
+          repoRoot: ctx.repoRoot,
+          issue: ctx.issue,
+          baseSha: ctx.run.baseSha,
+          deadlineMs: ctx.run.deadlineMs,
+          now: ctx.now,
+          notConfigured: isUnprepared(ctx.steps),
+          exec: execWithSignal(
+            (deps.verifyDeps?.exec ?? deps.exec) as VerifyExec,
+            ctx.signal,
+          ) as VerifyExec,
+          loadConfig: async () => {
+            const c = await configure();
+            return {
+              verify: {
+                ...c.verify,
+                testDirs: c.verify.testDirs === undefined ? undefined : [...c.verify.testDirs],
+              },
+            };
+          },
+          ...(deps.verifyDeps?.timeoutMs === undefined
+            ? {}
+            : { timeoutMs: deps.verifyDeps.timeoutMs }),
+        });
+  if (killed())
+    return {
+      kind: "fell-through",
+      reason: DIRECT_FELL_KILLED,
+      directBaseVerify: base,
+    };
+  if (base.parked === true)
+    return { kind: "fell-through", reason: base.reason, directBaseVerify: base };
+  const outcome = await directOutcomeWithoutBase(ctx, { ...deps, configure });
+  return { ...outcome, directBaseVerify: base };
+}
+
+async function directOutcomeWithoutBase(ctx: HandlerCtx, deps: DirectStepDeps): Promise<Outcome> {
   const { repoRoot, issue } = ctx;
   const killed = (): boolean => directKilled(ctx.signal);
   const killedOutcome = (): Outcome => ({ kind: "fell-through", reason: DIRECT_FELL_KILLED });
@@ -309,6 +381,9 @@ export function directDeps(headless: boolean, repoRoot: string, ctx: HandlerCtx)
           protectedPaths: protectedPathsOf(c),
           ...(c.lean?.direct === "attempts" ? { attempts: true } : {}),
           verify: {
+            ...(c.verify.fast === undefined ? {} : { fast: c.verify.fast }),
+            ...(c.verify.full === undefined ? {} : { full: c.verify.full }),
+            ...(c.verify.tierMinutes === undefined ? {} : { tierMinutes: c.verify.tierMinutes }),
             ...(c.verify.testDir === undefined ? {} : { testDir: c.verify.testDir }),
             ...(c.verify.testDirs === undefined ? {} : { testDirs: c.verify.testDirs }),
             ...(c.verify.testGlob === undefined ? {} : { testGlob: c.verify.testGlob }),

@@ -460,6 +460,8 @@
     "smoke-tests/test-lean-direct-fresh-worktree-e2e.ts",
     "smoke-tests/test-lean-direct-fresh-worktree-leaf.ts",
     "smoke-tests/test-lean-direct-gate-once.ts",
+    "smoke-tests/test-lean-direct-base-verify-gate.ts",
+    "smoke-tests/test-lean-direct-base-verify-bounds.ts",
     "smoke-tests/test-lean-direct-gate-share.ts",
     "smoke-tests/test-lean-direct-gate-wall.ts",
     "smoke-tests/test-lean-direct-interrupted.ts",
