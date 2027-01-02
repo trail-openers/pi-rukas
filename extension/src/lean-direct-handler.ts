@@ -266,11 +266,18 @@ export function sharedDeadline(ctx: HandlerCtx, share: number): HandlerCtx {
 
 /** The step's dependencies in production form: the seams the other steps use, wired for this run. */
 export function directDeps(headless: boolean, repoRoot: string, ctx: HandlerCtx): DirectStepDeps {
+  const childOpts = leanChildOpts(headless);
+  const requiredOutputs = ctx.requiredOutputs ?? ctx.run.requiredOutputs;
   return {
     exec: (cmd: string, o?: Parameters<BuildExec>[1]) => execp(cmd, o ?? {}),
     ensureTree: (o) => ensureSpecifyWorktreeWithProvision(execp, o),
     dispatch: async (spec: DispatchSpec, o: Parameters<DirectStepDeps["dispatch"]>[1]) => {
-      const prepared = withRequiredOutputContract(spec);
+      const prepared = withRequiredOutputContract({
+        ...spec,
+        ...(spec.requiredOutputs === undefined && requiredOutputs !== undefined
+          ? { requiredOutputs }
+          : {}),
+      });
       const result = await spawnSpecialist(prepared, {
         sessionRepoRoot: repoRoot,
         writeFence: o.writeFence,
@@ -287,7 +294,7 @@ export function directDeps(headless: boolean, repoRoot: string, ctx: HandlerCtx)
         // The budget's kill goes through `killProcessTree`, which only reaches the child's tool
         // tree when the child leads its own group.
         processGroup: true,
-        ...leanChildOpts(headless),
+        ...childOpts,
       });
       return finalizeRequiredOutputs(prepared.requiredOutputs, result, {
         cwd: prepared.cwd,
@@ -296,6 +303,7 @@ export function directDeps(headless: boolean, repoRoot: string, ctx: HandlerCtx)
         reask: requiredOutputReask(prepared, {
           writeFence: o.writeFence,
           childBoundMs: o.childBoundMs,
+          workCycleTrust: childOpts.workCycleTrust,
           signal: o.signal,
         }),
       });

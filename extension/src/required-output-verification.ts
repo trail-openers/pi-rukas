@@ -143,7 +143,12 @@ function changedFiles(
   base: string | null | undefined,
   baseline?: RequiredOutputBaseline | null,
 ): string[] {
-  if (base === null || baseline === null || baseline?.head === null)
+  if (
+    (base === undefined && baseline === undefined) ||
+    base === null ||
+    baseline === null ||
+    baseline?.head === null
+  )
     throw new Error("the dispatch base could not be captured");
   if (baseline !== undefined && base !== undefined && base !== baseline.head)
     throw new Error("the dispatch base and its captured baseline disagree");
