@@ -419,7 +419,9 @@ export async function checksRedReason(
     if (read.prHead !== verified)
       return `the PR head ${read.prHead.slice(0, 12)} is not the verified head ${verified.slice(0, 12)}`;
     if (read.conflict === true) return baseConflictReason(read.baseHead);
-    if (read.rows === undefined || read.rows.length === 0) return NO_CHECKS_REASON;
+    // A PR GitHub is still merging in its head has no rows yet, and may turn out to conflict with main.
+    const merging = !gitlab && read.mergeStateStatus === "UNKNOWN";
+    if (read.rows === undefined || (read.rows.length === 0 && !merging)) return NO_CHECKS_REASON;
     const failed = namesOf(read.rows, "red", gitlab);
     const red = [...failed, ...namesOf(read.rows, "not-passing", gitlab)];
     if (red.length > 0) {

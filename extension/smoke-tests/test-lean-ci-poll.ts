@@ -343,6 +343,19 @@ for (const status of ["UNSTABLE", "UNKNOWN"]) {
 {
   const r = await run({
     full: "true",
+    viewAt: (h) => [viewAt(h, { mergeStateStatus: "UNKNOWN" }), viewAt(h)],
+    checks: [],
+  });
+  assert(
+    r.outcome?.kind === "red" &&
+      (r.outcome.reason ?? "").startsWith("no checks reported") &&
+      r.slept.length === 1,
+    `(x) no rows while GitHub still works out the merge are asked for again, and red once it has (${JSON.stringify(r.outcome ?? r.threw?.message)}, ${String(r.slept.length)} waits)`,
+  );
+}
+{
+  const r = await run({
+    full: "true",
     clockMs: 0,
     waitTimeoutMs: 150_000,
     viewAt: (h) => viewAt(h, { mergeStateStatus: "UNSTABLE" }),
