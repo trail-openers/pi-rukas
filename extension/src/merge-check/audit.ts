@@ -265,7 +265,8 @@ export async function readAudit(input: AuditInput, file: string): Promise<AuditR
 }
 
 function labelled(issue: NormalizedIssue, name: string): boolean {
-  return issue.labels.some((label) => label.name === name);
+  const wanted = name.toLowerCase();
+  return issue.labels.some((label) => label.name.toLowerCase() === wanted);
 }
 
 /** Newest first, as every forge lists them: a page of one label is enough for the recent ones. */

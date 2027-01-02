@@ -16,6 +16,7 @@ import { FORGE_LIST_LIMIT } from "../src/forge-commands.ts";
 import type { ForgeDetection } from "../src/forge-detect.ts";
 import { overflowMarker } from "../src/forge-overflow.ts";
 import { createTehasForge } from "../src/forge-tehas.ts";
+import { mergingPaused } from "../src/merge-check/audit.ts";
 import { ghDetection } from "./forge-fixtures.ts";
 import { assert, check, forgeExitCode } from "./lib/forge-harness.ts";
 import { mkTehasExec, tehasFailText, tehasOkText } from "./lib/tehas-fake-forge.ts";
@@ -131,6 +132,22 @@ async function main(): Promise<void> {
       limitAt >= 0 && argv[limitAt + 1] === String(FORGE_LIST_LIMIT),
       `--limit and the page size are adjacent, not loose tokens: ${JSON.stringify(argv)}`,
     );
+  });
+
+  await check("case-variant pause labels keep the tehas fail-closed pause decision", async () => {
+    for (const label of ["Merge-Paused", "MERGE-PAUSED"]) {
+      const { fn } = mkTehasExec({
+        "ticket recent": {
+          stdout: tehasOkText({ tickets: [{ ...BLUEPRINT, labels: [label] }] }),
+        },
+      });
+      const decision = await mergingPaused(createTehasForge(det, { execFn: fn }));
+      assert(decision.paused, `${label} pauses merging through the tehas cycle adapter`);
+      assert(
+        decision.why.includes("cannot list issues by label"),
+        `${label} keeps the adapter's fail-closed reason (${decision.why})`,
+      );
+    }
   });
 
   await check("issueListRaw answers the WHOLE envelope text, more flag and all", async () => {
