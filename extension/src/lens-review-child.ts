@@ -39,6 +39,9 @@ import { trace } from "./trace.ts";
 import type { DispatchResult } from "./types.ts";
 import { jitteredMs } from "./work-driver-failure-taxonomy.ts";
 
+/** Max attempts per lens — 1 initial + 3 retries on spawn failure or non-zero
+ * exit. Matches the opencode contract. Aborted lenses (user cancel) don't
+ * retry. */
 export const MAX_LENS_ATTEMPTS = 4;
 const LENS_RETRY_BACKOFF_MS = 2_000;
 
