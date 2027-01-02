@@ -29,7 +29,15 @@ const CLOCK = 1000;
 
 /** A usage report and a dispatch row, in the shape the dispatching steps write. */
 const USAGE = { input: 10, output: 3, cacheRead: 2, cacheWrite: 1, turns: 4, cost: 0.5 };
-const ROW = { role: "developer", ms: 1_000, ok: true, usage: USAGE };
+const ROW = {
+  role: "developer",
+  ms: 1_000,
+  ok: true,
+  usage: USAGE,
+  cause: "output",
+  started: true,
+  terminal: { kind: "status", code: 0 },
+} as const;
 
 /** The same row with a distinct `role`, so a byRole fold cannot merge the two. */
 const OTHER = { ...ROW, role: "adversary" };
@@ -140,6 +148,27 @@ const BAD: readonly [string, number, ReturnType<typeof direct>, RegExp][] = [
       dispatches: Array.from({ length: 17 }, (_, i) => ({ ...ROW, role: `r${String(i)}` })),
     }),
     /must hold at most 16 rows/,
+  ],
+  [
+    "a row with no cause",
+    81,
+    direct(81, { kind: "delivered", dispatches: [{ ...ROW, cause: undefined }] }),
+    /dispatches\[0\]\.cause must be a recognised dispatch cause/,
+  ],
+  [
+    "a row with an unrecognised cause",
+    82,
+    direct(82, { kind: "delivered", dispatches: [{ ...ROW, cause: "not-a-cause" }] }),
+    /dispatches\[0\]\.cause must be a recognised dispatch cause/,
+  ],
+  [
+    "a row with no process facts",
+    83,
+    direct(83, {
+      kind: "delivered",
+      dispatches: [{ role: "developer", ms: 1, ok: true, usage: USAGE }],
+    }),
+    /dispatches\[0\]\.cause must be a recognised dispatch cause/,
   ],
 ];
 

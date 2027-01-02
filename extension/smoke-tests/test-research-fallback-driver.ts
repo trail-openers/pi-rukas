@@ -217,6 +217,38 @@ async function freshRepo(): Promise<string> {
 }
 
 {
+  // Both legs fail before a child exists. The first error still carries the
+  // existing credit-exhausted fallback trigger, so exactly one retry happens
+  // and the merged angle reports both refusal causes.
+  const tmp = await freshRepo();
+  let attempts = 0;
+  setResearchDispatch(((_pi: unknown, spec: { prompt: string }) => {
+    attempts++;
+    const isWigolo = spec.prompt.includes("WIGOLO CLI") || spec.prompt.includes("wigolo fallback");
+    return Promise.reject(
+      new Error(isWigolo ? "spawn ENOENT" : "spawn ENOENT parallel-outcome: credit-exhausted"),
+    );
+  }) as never);
+  const r = await runResearchPipeline(
+    FAKE_PI,
+    { topic: "what is a thing", tier: "quick" },
+    tmp,
+    deps,
+  );
+  assert(attempts === 2, `a no-child fallback still dispatches once (got ${attempts} attempts)`);
+  assert(
+    r.angles[0]?.summary.includes("parallel cause: no child started") === true,
+    "the first no-child fallback cause is retained",
+  );
+  assert(
+    r.angles[0]?.summary.includes("wigolo cause: no child started") === true,
+    "the fallback no-child cause is retained",
+  );
+  await fs.rm(tmp, { recursive: true, force: true });
+  setResearchDispatch(driverStub);
+}
+
+{
   // Long-reply marker: a 2,000-char prose reply whose LAST line carries the
   // credit-exhausted marker must still trigger the wigolo re-dispatch — the
   // classifier runs on the full reply, not the 500-char summary (#773 fix).

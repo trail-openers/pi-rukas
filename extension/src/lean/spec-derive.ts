@@ -1,3 +1,9 @@
+import {
+  dispatchCauseText,
+  dispatchExitText,
+  dispatchResultForFailure,
+  isEmptyDispatchResult,
+} from "../dispatch-empty-cause.ts";
 /**
  * lean/spec-derive — one bounded read-only child turns a prose ticket into a
  * `pi-spec v1` contract (`derive` intake mode).
@@ -133,10 +139,15 @@ export async function deriveSpec(
     label: "spec-derive",
   };
   let result: DispatchResult;
+  const childStartedAt = Date.now();
   try {
     result = await dispatch(spec, { opts: arms.opts });
   } catch (err) {
-    throw new SpecDeriveError(`the spec-derive child could not be run: ${(err as Error).message}`);
+    const refusal = dispatchResultForFailure(err, DERIVE_ROLE, Date.now() - childStartedAt);
+    throw new SpecDeriveError(
+      `the spec-derive child could not be run: ${(err as Error).message}`,
+      refusal === undefined ? undefined : [dispatchUsageRow(refusal)],
+    );
   }
   const row = dispatchUsageRow(result);
   const fired = arms.fired(result);
@@ -147,7 +158,7 @@ export async function deriveSpec(
     );
   if (!result.ok || result.killCause !== undefined || result.errorStop !== undefined)
     throw new SpecDeriveError(
-      `the spec-derive child failed: ${result.killCause ?? result.errorStop?.message ?? result.errorStop?.reason ?? `exit ${String(result.exitCode)}`}`,
+      `the spec-derive child failed: ${result.killCause ?? result.errorStop?.message ?? result.errorStop?.reason ?? (isEmptyDispatchResult(result) ? dispatchCauseText(result) : dispatchExitText(result))}`,
       [row],
     );
   const asked = parseDecisionReply(result.text ?? "", input.body);

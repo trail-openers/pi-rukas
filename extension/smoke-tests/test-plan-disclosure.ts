@@ -326,7 +326,7 @@ setPlanDispatch(((
   });
   assert(/=== INVESTIGATION STATUS ===/.test(text), "C3: INVESTIGATION STATUS block renders");
   assert(
-    /interfaces-and-contracts: dispatch failed or timed out \(exit 143 — killed at the dispatch bound\)/.test(
+    /interfaces-and-contracts: dispatch failed or timed out \(no child started \(spawn refused\)\)/.test(
       text,
     ),
     "C3: the failed angle is named with its cause",

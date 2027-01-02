@@ -178,10 +178,13 @@ export async function askReviewerOnce(
       why: `the child threw: ${(err as Error)?.message ?? String(err)}`,
     };
   }
-  if (!outcome.ok && UNSPAWNED.has(outcome.reason))
-    return { ran: false, ok: false, why: `the child failed (${outcome.reason})` };
-  // A child ran, so it is billed once; a failed one reports no `ms`, so the seam's elapsed stands in.
+  // A failed continuation reports no `ms`, so the seam's elapsed stands in.
   const elapsed = Date.now() - started;
+  if (!outcome.ok && UNSPAWNED.has(outcome.reason)) {
+    opts.rows.push(continuationRow({ ...outcome, ms: elapsed }, opts.role, undefined));
+    return { ran: false, ok: false, why: `the child failed (${outcome.reason})` };
+  }
+  // A child ran, so it is billed once; a failed one reports no `ms`, so the seam's elapsed stands in.
   opts.rows.push(
     continuationRow(outcome.ok ? outcome : { ...outcome, ms: elapsed }, opts.role, undefined),
   );

@@ -9,7 +9,14 @@
  * these, so a row that cannot be attributed to a role, a negative cost, or an `ok` that is not a
  * boolean each quietly corrupts the per-role comparison between the two engines.
  */
+import {
+  dispatchCause,
+  isDispatchCause,
+  isDispatchNoChildReason,
+  isDispatchTerminal,
+} from "../dispatch-empty-cause.ts";
 import { gateIntegrityEventsFromUnknown } from "../gate-integrity.ts";
+import type { DispatchResult } from "../types.ts";
 import type { DispatchUsageRow } from "./step-budget.ts";
 
 /// The shape one lane or its reason must hold: a value that would print as STRUCTURE in the PR comment
@@ -100,6 +107,59 @@ export function isCount(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }
 
+/** Validate the required process facts on every durable dispatch row. */
+function dispatchCauseProblem(row: Record<string, unknown>, index: number): string | undefined {
+  const at = `outcome dispatches[${String(index)}]`;
+  if (!isDispatchCause(row.cause)) return `${at}.cause must be a recognised dispatch cause`;
+  if (typeof row.started !== "boolean") return `${at}.started must be a boolean`;
+  if (!isDispatchTerminal(row.terminal))
+    return `${at}.terminal must be a real process terminal state`;
+  if (row.cause === "no-child-started") {
+    if (row.started !== false || row.terminal?.kind !== "none")
+      return `${at} must record started:false and terminal:none when no child started`;
+    if (!isDispatchNoChildReason(row.causeReason))
+      return `${at}.causeReason must name why no child started`;
+  }
+  if (
+    row.cause !== "no-child-started" &&
+    row.cause !== "reattached-without-replay" &&
+    row.cause !== "provider-error" &&
+    row.cause !== "output" &&
+    row.started === false
+  )
+    return `${at} cannot have started:false with cause ${String(row.cause)}`;
+  if (row.started === false && row.terminal?.kind !== "none")
+    return `${at} must record terminal:none when no child was started`;
+  if (row.cause === "reattached-without-replay" && row.terminal?.kind !== "none")
+    return `${at} must record terminal:none when re-attached without replay`;
+  if (row.cause !== "no-child-started" && row.causeReason !== undefined)
+    return `${at}.causeReason is only valid with no-child-started`;
+  if (row.causeReason !== undefined && !isDispatchNoChildReason(row.causeReason))
+    return `${at}.causeReason is not a recognised no-child reason`;
+  if (row.causeDetail !== undefined && !isLine(row.causeDetail, 300))
+    return `${at}.causeDetail must be a short printable single line`;
+  if (row.killCause !== undefined && typeof row.killCause !== "string")
+    return `${at}.killCause must be a string`;
+  const expected = dispatchCause({
+    role: typeof row.role === "string" ? row.role : "",
+    ok: row.ok === true,
+    text: row.cause === "output" ? "recorded output" : "",
+    toolUses: [],
+    ms: typeof row.ms === "number" ? row.ms : 0,
+    exitCode: row.terminal.kind === "status" ? row.terminal.code : null,
+    started: row.started,
+    terminal: row.terminal,
+    cause: row.cause,
+    ...(row.causeReason === undefined ? {} : { causeReason: row.causeReason }),
+    ...(row.killCause === undefined
+      ? {}
+      : { killCause: row.killCause as DispatchResult["killCause"] }),
+  });
+  if (expected !== row.cause)
+    return `${at}.cause does not match its started, terminal and kill facts`;
+  return undefined;
+}
+
 /**
  * Why a `dispatches` array is not a cost record this run may report, or undefined.
  *
@@ -122,6 +182,8 @@ export function dispatchesProblem(value: unknown): string | undefined {
       return `outcome dispatches[${String(i)}].ms must be a finite number >= 0`;
     if (!isUsageRow(row.usage))
       return `outcome dispatches[${String(i)}].usage must carry non-negative integer input, output, cacheRead, cacheWrite, cost and turns`;
+    const causeProblem = dispatchCauseProblem(row, i);
+    if (causeProblem !== undefined) return causeProblem;
     // `runId` is optional, but when present it must satisfy `isRunId`.
     if (row.runId !== undefined && !isRunId(row.runId))
       return `outcome dispatches[${String(i)}].runId must be a decimal epoch-millisecond string`;
@@ -140,6 +202,13 @@ export function dispatchesProblem(value: unknown): string | undefined {
 export function validatedDispatches(value: unknown): DispatchUsageRow[] {
   const out: DispatchUsageRow[] = [];
   if (!Array.isArray(value)) return out;
+  // Cause facts are fail-closed: a row without them cannot be attributed to a
+  // real child or a named refusal, and must not disappear silently.
+  for (const [i, raw] of value.entries()) {
+    if (typeof raw !== "object" || raw === null || Array.isArray(raw)) continue;
+    const problem = dispatchCauseProblem(raw as Record<string, unknown>, i);
+    if (problem !== undefined) throw new Error(problem);
+  }
   for (const raw of value) {
     if (typeof raw !== "object" || raw === null || Array.isArray(raw)) continue;
     const row = raw as Record<string, unknown>;
@@ -155,6 +224,16 @@ export function validatedDispatches(value: unknown): DispatchUsageRow[] {
       role: row.role,
       ms: row.ms as number,
       ok: row.ok as boolean,
+      cause: row.cause as DispatchUsageRow["cause"],
+      started: row.started as boolean,
+      terminal: row.terminal as DispatchUsageRow["terminal"],
+      ...(row.causeReason === undefined
+        ? {}
+        : { causeReason: row.causeReason as DispatchUsageRow["causeReason"] }),
+      ...(row.causeDetail === undefined ? {} : { causeDetail: row.causeDetail as string }),
+      ...(row.killCause === undefined
+        ? {}
+        : { killCause: row.killCause as DispatchUsageRow["killCause"] }),
       usage: {
         input: count("input"),
         output: count("output"),

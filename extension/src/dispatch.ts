@@ -1,7 +1,7 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "@sinclair/typebox";
 import type { DispatchHost } from "./async-jobs-lifecycle.ts";
-import { startBatch, startJob } from "./async-jobs.ts";
+import { startBatch, startJob, startJobWithRefusal } from "./async-jobs.ts";
 import { prepareDevelopTree } from "./develop-branch.ts";
 import {
   MAX_MINUTES_DESCRIPTION,
@@ -10,6 +10,7 @@ import {
   parseMaxMinutes,
   parseMaxTurns,
 } from "./dispatch-budget-params.ts";
+import { noChildStartedResult } from "./dispatch-empty-cause.ts";
 import { type RetryNotice, withProviderBackoff } from "./dispatch-retry.ts";
 import { type SteerSource, steerChild } from "./dispatch-steer.ts";
 import { excludeToolsFor } from "./role-tools.ts";
@@ -192,15 +193,9 @@ export function dispatchCore(
   // first (work-driver-failure-taxonomy.ts),
   // so a self-kill is never mistaken for a provider fault.
   if (opts.signal?.aborted) {
-    return Promise.resolve({
-      role: stripped.role,
-      ok: false,
-      text: "",
-      toolUses: [],
-      ms: 0,
-      exitCode: 137,
-      killCause: "abort",
-    });
+    return Promise.resolve(
+      noChildStartedResult(stripped.role, new Error("aborted before start"), 0, true),
+    );
   }
   // #573 — derive the transcript path BEFORE dispatch so crash-resume can
   // locate the surviving session file. The driver calls beginDispatch with
@@ -217,7 +212,7 @@ export function dispatchCore(
   // fires it on each threshold crossing; the caller appends the event to the
   // cycle state and persists (see the runX call sites). Absent for PM jobs.
   const onSlow = opts.onSlow;
-  const handle = startJob(pi, {
+  const handle = startJobWithRefusal(pi, {
     label,
     role: stripped.role,
     ownerKind: "driver",

@@ -14,6 +14,7 @@ import {
 } from "./lean-direct-taken-back.ts";
 import { newestDecidedWorkStep } from "./lean/handback-heads.ts";
 import type { Step } from "./lean/state.ts";
+import { dispatchUsageCauseText } from "./lean/step-budget.ts";
 
 /**
  * What the head rule answers for one log; the shape `lean/handback-heads.ts` declares. `applies` is true
@@ -101,6 +102,18 @@ export function directFellCause(steps: readonly Step[]): string | undefined {
 export function directTakenBackLines(steps: readonly Step[]): string[] {
   const taken = runTakenBack(steps);
   return taken === undefined ? [] : takenBackLines(taken, "plain");
+}
+
+/** The newest paid child that ended without output, in the handback's wording. */
+export function emptyDispatchCause(steps: readonly Step[]): string | undefined {
+  for (let i = steps.length - 1; i >= 0; i--) {
+    const rows = steps[i]?.outcome?.dispatches;
+    const row = rows?.[rows.length - 1];
+    if (row === undefined || row.cause === undefined || row.terminal === undefined) continue;
+    if (row.cause === "output") return undefined;
+    return dispatchUsageCauseText(row);
+  }
+  return undefined;
 }
 
 /** The `directTakenBack` of the newest decided `direct` row that fell through, or `undefined`. */

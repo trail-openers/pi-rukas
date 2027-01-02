@@ -173,6 +173,10 @@ export interface SpawnOptions extends WriteFenceOpt {
    * specialised dispatchers (e.g. lens review pinning a specific --skill).
    */
   extraArgs?: readonly string[];
+  /** Internal offline-test seam; production uses node:child_process.spawn. */
+  spawnFn?: typeof import("node:child_process").spawn;
+  /** Internal offline-test seam for the pre-spawn companion check. */
+  preflightFn?: () => void;
   /**
    * Optional tag appended to the transcript filename (e.g. "security",
    * "performance"). Distinguishes children sharing the same role within a

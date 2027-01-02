@@ -89,6 +89,7 @@ import {
 } from "./lean-direct-proof-review-tree.ts";
 import { holds, weighFindings } from "./lean-direct-proof-weigh.ts";
 import { isAdoptedRun, isDirectOnlyRun } from "./lean-direct-review-switch.ts";
+import { dispatchRefusalRow } from "./lean-dispatch-refusal.ts";
 import { leanChildOpts } from "./lean/child-opts.ts";
 import type { HandlerCtx } from "./lean/engine.ts";
 import type { ReviewDeps } from "./lean/review-args.ts";
@@ -198,6 +199,7 @@ export async function directProofReview(
     const send = async (budget: ReturnType<typeof arm>) => {
       const { childBoundMs: budgetBoundMs, ...arms } = budget.opts;
       let result: Awaited<ReturnType<ReviewDeps["dispatch"]>>;
+      const startedAt = Date.now();
       try {
         result = await deps.dispatch(
           {
@@ -228,6 +230,8 @@ export async function directProofReview(
           },
         );
       } catch (err) {
+        const row = dispatchRefusalRow(err, PROOF_REVIEWER_ROLE, startedAt, !!ctx.signal?.aborted);
+        if (row !== undefined) rows.push(row);
         throw new ReviewInfraError(
           `the proof reviewer could not be started: ${(err as Error)?.message ?? String(err)}`,
           rows,

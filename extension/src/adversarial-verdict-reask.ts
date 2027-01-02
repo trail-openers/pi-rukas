@@ -298,10 +298,12 @@ async function reaskRoundAttempt(
   tally.accumulateUsageOnly({
     role: adv.role,
     ok: true,
-    text: "",
+    text: recovered.text,
     toolUses: [],
     ms: recovered.ms,
-    exitCode: 0,
+    exitCode: null,
+    started: true,
+    terminal: { kind: "none" },
     usage: recovered.usage,
     ...gateIntegrityFields(recovered),
   });

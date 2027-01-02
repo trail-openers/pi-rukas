@@ -94,7 +94,15 @@ assert(
   "adversarial tally: one estimated round is not billed",
 );
 
-const row = (usage: DispatchUsage) => ({ role: "developer", ms: 1, ok: true, usage });
+const row = (usage: DispatchUsage) => ({
+  role: "developer",
+  ms: 1,
+  ok: true,
+  usage,
+  cause: "output" as const,
+  started: true,
+  terminal: { kind: "status" as const, code: 0 },
+});
 const loaded = validatedDispatches([row(u(billed)), row(u(mixed)), row(u(old))]);
 assert(
   loaded[0]?.usage.costFromProvider === true && loaded[1]?.usage.costFromProvider === false,

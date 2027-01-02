@@ -261,7 +261,7 @@ export async function startLeanRun(
     text,
     toolUses: [],
     ms: 0,
-    exitCode: killed ? 143 : ok ? 0 : 1,
+    exitCode: null,
     ...(killed ? { killCause: "abort" as const } : {}),
   });
   let jobId: string;

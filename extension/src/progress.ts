@@ -69,6 +69,8 @@ export interface RunningState {
   done: boolean;
   /** Set when done — child exited cleanly. */
   ok?: boolean;
+  /** Closed cause for an empty dispatch, shown on the settled deck row. */
+  cause?: string;
 }
 
 export function emptyRunningState(role: string, tag?: string): RunningState {

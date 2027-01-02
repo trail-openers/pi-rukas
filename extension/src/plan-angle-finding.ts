@@ -80,8 +80,10 @@ export function cutAngleFinding(name: string, cut: AngleCut): AngleFindings {
     ok: false,
     text: "",
     toolUses,
+    // A barrier cut has no child result or real process status. The cutShort
+    // ladder names the bound without manufacturing an exit code for it.
     failure: angleFailure(
-      { ok: false, exitCode: 137, errorStop: undefined },
+      { ok: false, exitCode: null, errorStop: undefined },
       { ok: false, rawCalls: 0, killedAtBound: true, cutShort: true },
     ),
     elapsedMs: cut.elapsedMs,

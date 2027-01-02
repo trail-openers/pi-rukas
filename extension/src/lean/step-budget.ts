@@ -11,12 +11,25 @@
  */
 import type { ChildProcess } from "node:child_process";
 import type { Writable } from "node:stream";
+import {
+  dispatchCause,
+  dispatchCauseText,
+  isDispatchTerminal,
+  isEmptyDispatchResult,
+  withDispatchCauseFallback,
+} from "../dispatch-empty-cause.ts";
 import { type StepBound, deadlineTrace } from "../lean-step-bound.ts";
 import type { RunningState } from "../progress.ts";
 import type { BudgetLimit, StallArms, StallFired, StallOpts } from "../request-stall-policy.ts";
 import { inertWarning, requestStallUnarmed, stallLever } from "../request-stall-policy.ts";
 import { traceWarn } from "../trace.ts";
-import type { DispatchResult, DispatchUsage } from "../types.ts";
+import type {
+  DispatchCause,
+  DispatchNoChildReason,
+  DispatchResult,
+  DispatchTerminal,
+  DispatchUsage,
+} from "../types.ts";
 import type { Budget, WorkConfig } from "./config.ts";
 import type { LeanState } from "./state.ts";
 
@@ -77,6 +90,15 @@ export interface DispatchUsageRow {
   ms: number;
   ok: boolean;
   usage: DispatchUsage;
+  /** Closed cause recorded for every durable dispatch row. */
+  cause: DispatchCause;
+  /** True only when the spawn recorded a pid or explicit terminal process state. */
+  started: boolean;
+  /** The real exit status or signal, or none when no process status was recorded. */
+  terminal: DispatchTerminal;
+  causeReason?: DispatchNoChildReason;
+  causeDetail?: string;
+  killCause?: DispatchResult["killCause"];
   /** The disposable tree a fixer worked in, when this row IS a fixer's. */
   runId?: FixRunId;
   /** The last assistant turn's stop reason, as the child's replay recorded it. Absent when nobody
@@ -260,7 +282,12 @@ export function armBudget(
       ...(tokens > 0 ? { budgetTokens: tokens } : {}),
       ...(stallOpts === undefined
         ? {}
-        : { stall: { ...stallOpts, fire: (b: StallFired) => fire(b as BudgetFired) } }),
+        : {
+            stall: {
+              ...stallOpts,
+              fire: (b: StallFired) => fire(b as BudgetFired),
+            },
+          }),
     },
     fired,
     ...(inert === undefined ? {} : { warning: inert }),
@@ -276,17 +303,59 @@ export function budgetFor(cfg: WorkConfig, state: LeanState): Budget | undefined
  * The one row a dispatching step records for one child it paid for. A child that never started reports no
  * cost, which is the truth; `ok` is the step's own judgement.
  */
-export function dispatchUsageRow(result: DispatchResult): DispatchUsageRow {
+export function dispatchUsageRow(rawResult: DispatchResult): DispatchUsageRow {
+  const result = withDispatchCauseFallback(rawResult);
+  const hasOutput = !isEmptyDispatchResult(result);
+  const code = result.exitCode;
+  const legacyStatus =
+    typeof code === "number" &&
+    Number.isInteger(code) &&
+    code >= 0 &&
+    (hasOutput || (code !== 0 && code !== 137 && code !== 143));
+  const started = result.started ?? (hasOutput || legacyStatus);
+  const terminal = isDispatchTerminal(result.terminal)
+    ? result.terminal
+    : started && legacyStatus && typeof code === "number"
+      ? { kind: "status" as const, code }
+      : { kind: "none" as const };
+  const cause =
+    result.cause ?? dispatchCause({ ...result, started, terminal }) ?? "no-child-started";
   return {
     role: result.role,
     ms: result.ms ?? 0,
     ok: result.ok && result.killCause === undefined && result.errorStop === undefined,
     usage: result.usage ?? ZERO_DISPATCH_USAGE,
+    cause,
+    started,
+    terminal,
+    ...(cause === "no-child-started" ? { causeReason: result.causeReason ?? "spawn-refused" } : {}),
+    ...(result.causeDetail === undefined ? {} : { causeDetail: result.causeDetail }),
+    ...(result.killCause === undefined ? {} : { killCause: result.killCause }),
     ...(typeof result.stopReason === "string" ? { stopReason: result.stopReason } : {}),
     ...(result.gateIntegrityEvents === undefined
       ? {}
       : { gateIntegrityEvents: result.gateIntegrityEvents }),
   };
+}
+
+/** Render a durable row through the same cause wording as a live dispatch. */
+export function dispatchUsageCauseText(row: DispatchUsageRow): string {
+  if (row.cause === "output") return "child produced output";
+  const terminal = row.terminal ?? { kind: "none" as const };
+  return dispatchCauseText({
+    role: row.role,
+    ok: row.ok,
+    text: "",
+    toolUses: [],
+    ms: row.ms,
+    exitCode: terminal.kind === "status" ? terminal.code : null,
+    started: row.started ?? false,
+    terminal,
+    cause: row.cause,
+    ...(row.causeReason === undefined ? {} : { causeReason: row.causeReason }),
+    ...(row.causeDetail === undefined ? {} : { causeDetail: row.causeDetail }),
+    ...(row.killCause === undefined ? {} : { killCause: row.killCause }),
+  });
 }
 
 /** What a child that reported nothing cost: all zeroes, so the record never reads as "free". */

@@ -9,6 +9,7 @@
  * the three together means a change to how the gate is driven touches one file
  * rather than reaching into the middle of the orchestrator's body.
  */
+import { noChildStartedResult } from "./dispatch-empty-cause.ts";
 import type { PlanChildDuration } from "./plan-child-timing.ts";
 import { cancelledResult } from "./plan-driver-cancel.ts";
 import { correctiveRedraftHalt } from "./plan-driver-phases.ts";
@@ -135,13 +136,9 @@ export async function runGate(args: GateRunArgs): Promise<GateRunResult> {
         // DispatchResult field every downstream classifier branches on first) —
         // a `killedBy` string is not on the type and no reader consumes it.
         if (args.signal?.aborted) {
-          return Promise.resolve({
-            ok: false,
-            text: "",
-            toolUses: [],
-            ms: 0,
-            killCause: "abort" as const,
-          });
+          return Promise.resolve(
+            noChildStartedResult(spec.role, new Error("aborted before start"), 0, true),
+          );
         }
         return args.dispatch(
           args.pi,

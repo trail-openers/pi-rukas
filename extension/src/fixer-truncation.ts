@@ -9,8 +9,11 @@
  * unrecordable.
  */
 
+import { dispatchCause, terminalFromExit } from "./dispatch-empty-cause.ts";
 import { STOP_REASON_MAX, isCount, isLine, isMeasure } from "./lean/state-dispatches.ts";
 import type { BudgetArms, DispatchUsageRow } from "./lean/step-budget.ts";
+import type { OneShotChildExit } from "./rpc-oneshot-child.ts";
+import type { DispatchNoChildReason } from "./types.ts";
 
 /**
  * The continuation's cost row, from what the resumed child REPORTED.
@@ -33,9 +36,12 @@ import type { BudgetArms, DispatchUsageRow } from "./lean/step-budget.ts";
 export function continuationRow(
   outcome: {
     ok: boolean;
+    reason?: string;
     ms?: number;
     usage?: DispatchUsageRow["usage"];
     stopReason?: string;
+    exit?: OneShotChildExit;
+    causeReason?: DispatchNoChildReason;
   },
   role: string,
   runId: DispatchUsageRow["runId"],
@@ -43,11 +49,45 @@ export function continuationRow(
   // `ms` is child-authored like the counts, so it is normalised by the same rule: the loader's
   // `isMeasure` narrows it here rather than `dispatchesProblem` refusing the row further down.
   const ms = outcome.ms;
+  const unspawned =
+    !outcome.ok &&
+    (outcome.reason === "no-session" ||
+      outcome.reason === "unverified-role" ||
+      outcome.reason === "spawn-failed");
+  const started = !unspawned;
+  const killCause =
+    outcome.reason === "timeout"
+      ? ("child-bound" as const)
+      : outcome.reason === "refusal-loop"
+        ? ("refusal-loop" as const)
+        : undefined;
+  const terminal = unspawned
+    ? { kind: "none" as const }
+    : terminalFromExit(outcome.exit?.exitCode, outcome.exit?.signal);
+  const cause = dispatchCause({
+    role,
+    ok: outcome.ok === true,
+    text: outcome.ok ? "reply" : "",
+    toolUses: [],
+    ms: isMeasure(ms) ? ms : 0,
+    exitCode: terminal.kind === "status" ? terminal.code : null,
+    started,
+    terminal,
+    ...(killCause === undefined ? {} : { killCause }),
+  });
+  if (cause === undefined) throw new Error("continuation has no observable dispatch cause");
   return {
     role,
     ms: isMeasure(ms) ? ms : 0,
     ok: outcome.ok === true,
     usage: normaliseUsage(outcome.usage),
+    cause,
+    started,
+    terminal,
+    ...(cause === "no-child-started"
+      ? { causeReason: outcome.causeReason ?? ("spawn-refused" as const) }
+      : {}),
+    ...(killCause === undefined ? {} : { killCause }),
     runId,
     ...(isStopReason(outcome.stopReason) ? { stopReason: outcome.stopReason } : {}),
   };

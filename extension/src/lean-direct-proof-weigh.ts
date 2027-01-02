@@ -10,6 +10,7 @@
  * A finding an earlier review held the head over is not asked about again: it is settled by its own check.
  */
 import type { Judged } from "./lean-direct-proof-telemetry.ts";
+import { dispatchRefusalRow } from "./lean-dispatch-refusal.ts";
 import { leanOriginalSplit } from "./lean/issue-prose.ts";
 import type { ReviewDeps } from "./lean/review-args.ts";
 import { gitQuiet } from "./lean/specify-reset.ts";
@@ -112,6 +113,7 @@ export async function weighFindings(
   const prompt = weighPrompt({ ...o, diff: shown?.stdout ?? "", findings });
   const read = async (): Promise<Set<number>> => {
     const arms = o.arm();
+    const startedAt = Date.now();
     try {
       const result = await deps.dispatch({ role: "explore", cwd: o.cwd, prompt }, arms.opts);
       o.rows.push({ ...dispatchUsageRow(result), role: WEIGHER_ROLE });
@@ -122,6 +124,13 @@ export async function weighFindings(
         arms.fired(result) === undefined;
       return whole ? listedIn(result.text ?? "", findings.length) : new Set();
     } catch (error) {
+      const row = dispatchRefusalRow(
+        error,
+        WEIGHER_ROLE,
+        startedAt,
+        arms.opts.signal?.aborted === true,
+      );
+      if (row !== undefined) o.rows.push(row);
       trace(
         `[proof-weigh] a reader failed, so its findings hold: ${redactSecrets(String(error)).text}`,
       );

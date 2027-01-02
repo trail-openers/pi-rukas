@@ -55,6 +55,7 @@ import {
   directWriteFence,
 } from "./lean-direct-step.ts";
 import { type DirectVerify, directVerifyDeps, directVerifyOutcome } from "./lean-direct-verify.ts";
+import { dispatchRefusalRow } from "./lean-dispatch-refusal.ts";
 import { personMergedPaths } from "./lean-land-grant.ts";
 import { entryAt } from "./lean/build-capture.ts";
 import { changedSet, headSha } from "./lean/build-git.ts";
@@ -236,6 +237,7 @@ export async function runAttempts(
         const budget = deps.arm(cfg.buildRow);
         if (directKilled(ctx.signal)) return none;
         const signal = combinedSignal(ctx.signal, budget.opts.signal);
+        const childStartedAt = Date.now();
         const result = await deps
           .dispatch(
             {
@@ -258,6 +260,13 @@ export async function runAttempts(
             },
           )
           .catch((err: unknown) => {
+            const refusal = dispatchRefusalRow(
+              err,
+              "developer",
+              childStartedAt,
+              ctx.signal?.aborted === true,
+            );
+            if (refusal !== undefined) rows.push(refusal);
             trace(
               `lean/direct attempts: attempt ${String(n)} dispatch rejected: ${errorMessage(err)}`,
             );

@@ -1,4 +1,5 @@
 import type { AdversarialVerdictStatus } from "./dispatch-classification.ts";
+import type { DispatchCause, DispatchNoChildReason, DispatchTerminal } from "./dispatch-types.ts";
 import type { BoundedBound } from "./spawn-repeat-bound.ts";
 import type { FixerBoundSource } from "./work-driver-fixer-bound.ts";
 import type { WriteFence } from "./write-fence-contract.ts";
@@ -96,6 +97,8 @@ export interface GateIntegrityEvent {
   at: number;
 }
 
+export type { DispatchCause, DispatchNoChildReason, DispatchTerminal } from "./dispatch-types.ts";
+
 export interface DispatchResult {
   role: string;
   ok: boolean;
@@ -150,7 +153,18 @@ export interface DispatchResult {
    */
   reportWhere?: string;
   ms: number;
+  /** The real child exit status, or null when no real status was recorded. */
   exitCode: number | null;
+  /** True when process start was recorded; absent on unknown legacy results. */
+  started?: boolean;
+  /** The real exit status or signal, or none when no status was recorded. */
+  terminal?: DispatchTerminal;
+  /** The closed cause of an empty outcome; `output` means text was produced. */
+  cause?: DispatchCause;
+  /** Named reason when `cause` is `no-child-started`. */
+  causeReason?: DispatchNoChildReason;
+  /** Bounded detail for the refusal; never used as the cause enum itself. */
+  causeDetail?: string;
   usage?: DispatchUsage;
   /** Model id as reported by Pi (e.g. "zai-glm-4.7", "claude-sonnet-4"). */
   model?: string;

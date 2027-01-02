@@ -214,15 +214,16 @@ const degraded = (f: AngleFindings | undefined): boolean => f?.failure === PLAN_
 }
 
 {
-  // exit 143 (the dispatch bound) is a transport failure, not a degraded angle.
+  // A legacy synthetic 143 has no pid evidence: it is not a real exit status.
   const killed = await barrier(SCHEMA_INVALID, { ok: false, exitCode: 143 });
   assert(
     killed.every((f) => !degraded(f) && (f.failure ?? "").includes("dispatch failed or timed out")),
     "AC1: an angle killed at the dispatch bound keeps the dispatch-failed wording",
   );
   assert(
-    killed.every((f) => (f.failure ?? "").includes("killed at the dispatch bound")),
-    "AC1: exit 143 is disclosed as the dispatch bound, not as degradation",
+    killed.every((f) => (f.failure ?? "").includes("no child started")) &&
+      killed.every((f) => !(f.failure ?? "").includes("exit 143")),
+    `AC1: an invented exit 143 is reported as no child started, not as a process status (${JSON.stringify(killed.map((f) => f.failure))})`,
   );
 }
 

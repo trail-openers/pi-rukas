@@ -17,6 +17,7 @@ import {
   directFellCause,
   directFellReason,
   directTakenBackLines,
+  emptyDispatchCause,
   endedBy,
   refusedByReady,
 } from "../lean-handback-cause.ts";
@@ -124,9 +125,11 @@ export function neededFromLog(
     newestReason(steps, "ci", "green") ??
     terminalCause(steps) ??
     "the run ended without recording why";
+  const dispatch = emptyDispatchCause(steps);
+  const withDispatch = dispatch === undefined ? reason : `${reason}; ${dispatch}`;
   // What the run's folds took back as protected (#3269) is APPENDED to whichever reason spoke —
   // never a reason of its own, so a red CI or a ready refusal after a delivered run keeps its words.
-  return [reason, ...directTakenBackLines(steps)].join("\n");
+  return [withDispatch, ...directTakenBackLines(steps)].join("\n");
 }
 
 /** The comment body: what is needed, and where the work is. */

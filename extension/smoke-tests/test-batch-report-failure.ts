@@ -198,6 +198,8 @@ const succeeded: DispatchResult = {
     role: "explore",
     ok: true,
     exitCode: 0,
+    started: true,
+    terminal: { kind: "status", code: 0 },
     ms: 1000,
     text: "",
     toolUses: [],

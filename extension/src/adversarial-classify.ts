@@ -4,6 +4,11 @@
  * gate headroom for the #799 slow-watch wiring). Pure: takes a DispatchResult,
  * returns the cause classification the loop branches on. No behaviour change.
  */
+import {
+  dispatchCauseText,
+  dispatchExitText,
+  isEmptyDispatchResult,
+} from "./dispatch-empty-cause.ts";
 import type { DispatchFailureCause, DispatchResult } from "./types.ts";
 import { ADVERSARIAL_TRANSIENT_MAX_RETRIES } from "./types.ts";
 import {
@@ -162,7 +167,9 @@ export function classifyDispatchOutcome(r: DispatchResult): {
       cause: "crashed",
       shouldRetry: true,
       maxRetries: 1,
-      headline: `crashed (exit ${r.exitCode ?? "?"}), no verdict produced`,
+      headline: isEmptyDispatchResult(r)
+        ? `crashed (${dispatchCauseText(r)}), no verdict produced`
+        : `crashed (${dispatchExitText(r)}), no verdict produced`,
     };
   }
 

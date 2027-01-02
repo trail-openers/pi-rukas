@@ -27,6 +27,13 @@ import {
   refusalLoopBody,
   truncationBadge,
 } from "./async-jobs-report.ts";
+import {
+  dispatchEmptyBody,
+  hasDispatchFailureCause,
+  isEmptyDispatchFailure,
+  isEmptyDispatchResult,
+  withDispatchCauseFallback,
+} from "./dispatch-empty-cause.ts";
 import { gateIntegrityReport } from "./gate-integrity.ts";
 import type { DispatchResult } from "./types.ts";
 
@@ -37,7 +44,7 @@ export interface BatchReportInput {
   members: Array<{
     jobId: string;
     label: string;
-    result: DispatchResult | { failed: true; error: string };
+    result: DispatchResult | { failed: true; error: string; dispatch?: DispatchResult };
     /** #1015 — pre-computed git-state line for developer/ops members. */
     gitLine?: string;
   }>;
@@ -51,7 +58,11 @@ export function formatBatchReport(input: BatchReportInput): string {
     return acc + (u ? u.input + u.output + u.cacheRead + u.cacheWrite : 0);
   }, 0);
   const okCount = input.members.filter(
-    (m) => !("failed" in m.result) && m.result.ok && m.result.killCause !== "refusal-loop",
+    (m) =>
+      !("failed" in m.result) &&
+      m.result.ok &&
+      m.result.killCause !== "refusal-loop" &&
+      !isEmptyDispatchFailure(m.result),
   ).length;
   const tokenTag = totalTokens > 0 ? ` · ${fmtTokens(totalTokens)} tokens` : "";
   const hasRefusalLoop = input.members.some(
@@ -60,26 +71,40 @@ export function formatBatchReport(input: BatchReportInput): string {
   const head = `[ensemble:async] Batch \`${input.batchLabel}\` (batch ${input.batchId}) ${hasRefusalLoop ? "stopped with refusal-loop" : "finished"} — ${okCount}/${input.members.length} ok, ${fmtElapsed(ms)}${tokenTag}`;
   const sections = input.members.map((m) => {
     if ("failed" in m.result) {
-      return `=== ${m.label} (job ${m.jobId}) — FAILED ===\nerror: ${m.result.error.slice(-200)}`;
+      const cause =
+        m.result.dispatch !== undefined &&
+        (isEmptyDispatchResult(m.result.dispatch) || hasDispatchFailureCause(m.result.dispatch))
+          ? dispatchEmptyBody(m.result.dispatch, hasDispatchFailureCause(m.result.dispatch))
+          : undefined;
+      return `=== ${m.label} (job ${m.jobId}) — FAILED ===\nerror: ${m.result.error.slice(-200)}${cause === undefined ? "" : `\ncause: ${cause}`}`;
     }
-    const turns = m.result.usage?.turns ?? 0;
-    const elapsed = fmtElapsed(m.result.ms);
+    const result = withDispatchCauseFallback(m.result);
+    const turns = result.usage?.turns ?? 0;
+    const elapsed = fmtElapsed(result.ms);
     // Same outcome description the single-job report uses. Before this, a child
     // killed by a 429 read as `fail (exit 0) · (no output)`, which hid the cause
     // completely and got the failure misdiagnosed as a bad prompt.
-    const { status, bodyPrefix } = describeOutcome(m.result);
-    const text = m.result.text?.trim();
+    const { status, bodyPrefix } = describeOutcome(result);
+    const text = result.text?.trim();
+    const failureCause = hasDispatchFailureCause(result);
+    const emptyCause =
+      isEmptyDispatchResult(result) || failureCause
+        ? dispatchEmptyBody(result, failureCause)
+        : undefined;
+    const refusalBody = refusalLoopBody(result);
     const body = bodyPrefix
-      ? [bodyPrefix, ...(text ? ["", text] : [])].join("\n")
-      : (refusalLoopBody(m.result) ?? (text || "(no output)"));
+      ? [
+          bodyPrefix,
+          ...(emptyCause !== undefined ? ["", emptyCause] : text ? ["", text] : []),
+        ].join("\n")
+      : refusalBody
+        ? [refusalBody, ...(emptyCause === undefined ? [] : ["", emptyCause])].join("\n")
+        : (emptyCause ?? text ?? "(no output)");
     // #546 — the same truncation tag the single-job report earns, so a
     // narration-tail child cannot hide inside a batch.
     const truncated =
-      !m.result.killCause &&
-      !m.result.errorStop &&
-      text !== "" &&
-      isTruncatedNarration(text, turns);
-    const badge = truncated ? truncationBadge(m.result) : "";
+      !result.killCause && !result.errorStop && text !== "" && isTruncatedNarration(text, turns);
+    const badge = truncated ? truncationBadge(result) : "";
     const gitTail = m.gitLine ? `\n${m.gitLine}` : "";
     // The operator-config violations render in BOTH report shapes — the single
     // report does it via the same block (`async-jobs-report.ts`). A member of a
@@ -90,11 +115,11 @@ export function formatBatchReport(input: BatchReportInput): string {
     // placement (after the body, before the footer), same reason — the status
     // line stays the member's own outcome, so a restored file never reads as a
     // failed dispatch.
-    const violations = (m.result.operatorConfig ?? []).map((line) => `VIOLATION: ${line}`);
+    const violations = (result.operatorConfig ?? []).map((line) => `VIOLATION: ${line}`);
     const violationBlock = violations.length > 0 ? `\n${violations.join("\n")}` : "";
-    const integrity = gateIntegrityReport(m.result);
+    const integrity = gateIntegrityReport(result);
     const integrityBlock = integrity === undefined ? "" : `\nGATE INTEGRITY: ${integrity}`;
-    return `=== ${m.label} (job ${m.jobId}) — ${status} · ${turns} turns · ${elapsed}${fmtObservedWork(m.result)}${fmtUsage(m.result)}${badge} ===\n${body}${violationBlock}${integrityBlock}${gitTail}`;
+    return `=== ${m.label} (job ${m.jobId}) — ${status} · ${turns} turns · ${elapsed}${fmtObservedWork(result)}${fmtUsage(result)}${badge} ===\n${body}${violationBlock}${integrityBlock}${gitTail}`;
   });
   // #911 — the gate line appears at most once in the shared footer: any
   // developer member that actually finished ("finished" via the shared

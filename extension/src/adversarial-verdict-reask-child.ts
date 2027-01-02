@@ -30,6 +30,7 @@ import {
 } from "./child-forge-env.ts";
 import { childGuardsArgs } from "./child-guards.ts";
 import { stampChildRole } from "./child-role-env.ts";
+import { classifyNoChildReason } from "./dispatch-empty-cause.ts";
 import { gateIntegrityFields, gateIntegrityStdio } from "./gate-integrity.ts";
 import { scrubGitLocation } from "./git-env.ts";
 import { importEnv } from "./lean-import-env.ts";
@@ -52,7 +53,7 @@ import {
 import { withOperatorConfigGuard } from "./spawn-operator-config.ts";
 import { attachStdinErrorGuard } from "./stdin-guard.ts";
 import { trace } from "./trace.ts";
-import type { AdversarialVerdict, DispatchResult } from "./types.ts";
+import type { AdversarialVerdict, DispatchNoChildReason, DispatchResult } from "./types.ts";
 
 /** How a re-ask failed, for the trace line. The loop treats every one of these
  * the same way — today's infrastructure failure — but the reason is what an
@@ -71,10 +72,18 @@ export type ReaskRoundFailure = ReaskFailure | "unreadable";
  * short by the bound or a signal has nowhere to come from, so a partial reply is
  * not a verdict and no arm of this union can express one. */
 export type ReaskOutcome = (
-  | { ok: true; text: string; usage?: DispatchResult["usage"] }
+  | {
+      ok: true;
+      text: string;
+      usage?: DispatchResult["usage"];
+      ms?: number;
+      exit?: OneShotChildExit;
+    }
   | {
       ok: false;
       reason: ReaskFailure;
+      /** The structured pre-spawn reason, when one is known. */
+      causeReason?: DispatchNoChildReason;
       /** The child's own stderr, bounded and secret-redacted, present only when it
        * printed on stderr. A `no-answer` row that names no cause is a row nobody can
        * diagnose, and this is the only thing that ever was: the stream used to be
@@ -259,7 +268,11 @@ export async function spawnVerdictReaskChild(args: {
     } catch (err) {
       const reason = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
       trace(`${VERDICT_REASK_SOURCE_TAG}: prompt file could not be prepared (${reason})`);
-      return { ok: false, reason: "spawn-failed" };
+      return {
+        ok: false,
+        reason: "spawn-failed",
+        causeReason: classifyNoChildReason(err),
+      };
     } finally {
       // #3074 — the group dies before its scratch goes: the prompt dir is
       // deleted only once the tree the child started is reaped (or recorded as
@@ -303,6 +316,7 @@ async function runReaskChild(
   // SIGTERM was orphaned. Every kill here goes to the whole group and the
   // group's death is awaited in `spawnVerdictReaskChild`'s `finally`, before the
   // prompt dir is deleted.
+  const startedAt = Date.now();
   const leadsGroup = leadsProcessGroup(true);
   const child = spawn(command, argv, {
     // Absent means the parent's cwd, which is the loop's process directory, not
@@ -364,13 +378,25 @@ async function runReaskChild(
     // A child that never started said nothing about the verdict; the reason goes
     // to the trace, where the operator reads why the round fell back.
     trace(`${VERDICT_REASK_SOURCE_TAG}: child spawn failed (${run.spawnError})`);
-    return { ok: false, reason: "spawn-failed", ...gateIntegrityFields(run), ...detailFields(run) };
+    return {
+      ok: false,
+      reason: "spawn-failed",
+      causeReason: classifyNoChildReason(run.spawnError),
+      ...gateIntegrityFields(run),
+      ...detailFields(run),
+    };
   }
   if (run.timedOut)
     return { ok: false, reason: "timeout", ...gateIntegrityFields(run), ...detailFields(run) };
   if (text === "")
     return { ok: false, reason: "no-answer", ...gateIntegrityFields(run), ...detailFields(run) };
-  return { ok: true, text, ...gateIntegrityFields(run) };
+  return {
+    ok: true,
+    text,
+    ms: Date.now() - startedAt,
+    ...(run.exit === undefined ? {} : { exit: run.exit }),
+    ...gateIntegrityFields(run),
+  };
 }
 
 /** The diagnosis fields of a failed outcome, kept off an outcome that has nothing

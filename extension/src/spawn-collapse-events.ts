@@ -34,6 +34,11 @@
  * before its result arrived stays silent, exactly as it did before #2618.
  */
 
+import {
+  NO_OUTPUT_PLACEHOLDER,
+  terminalFromExit,
+  withDispatchOutcome,
+} from "./dispatch-empty-cause.ts";
 import { CREDITED_NESTED_TOOLS } from "./lean-reporter-tools.ts";
 import { NO_TEXT_PLACEHOLDER } from "./lens-review-incomplete.ts";
 import { adapterFor } from "./model-adapters.ts";
@@ -335,22 +340,26 @@ export function collapseEvents(
 
   // Construct the text field. For thinking-only output, use a clear message
   // that distinguishes this case from actual "no output".
-  const resolvedText = thinkingOnly ? NO_TEXT_PLACEHOLDER : text || stderr || "(no output)";
+  const resolvedText = thinkingOnly ? NO_TEXT_PLACEHOLDER : text || stderr || NO_OUTPUT_PLACEHOLDER;
 
-  return {
-    role,
-    ok: exitCode === 0 && !errorStop,
-    text: resolvedText,
-    toolUses,
-    ...(toolResults.length > 0 ? { toolResults } : {}),
-    ms,
-    exitCode,
-    usage: { ...usage, turns },
-    model,
-    provider,
-    api,
-    errorStop,
-    ...(finalStopReason === undefined ? {} : { stopReason: finalStopReason }),
-    thinkingOnly,
-  };
+  return withDispatchOutcome(
+    {
+      role,
+      ok: exitCode === 0 && !errorStop,
+      text: resolvedText,
+      toolUses,
+      ...(toolResults.length > 0 ? { toolResults } : {}),
+      ms,
+      exitCode,
+      usage: { ...usage, turns },
+      model,
+      provider,
+      api,
+      errorStop,
+      ...(finalStopReason === undefined ? {} : { stopReason: finalStopReason }),
+      thinkingOnly,
+    },
+    true,
+    terminalFromExit(exitCode, null),
+  );
 }

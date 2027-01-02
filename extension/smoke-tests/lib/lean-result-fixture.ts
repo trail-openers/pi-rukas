@@ -39,6 +39,9 @@ export function row(role: string, usage: Partial<DispatchUsageRow["usage"]>): Di
     role,
     ms: 10,
     ok: true,
+    cause: "output",
+    started: true,
+    terminal: { kind: "status", code: 0 },
     usage: {
       input: 0,
       output: 0,

@@ -12,6 +12,7 @@ import { takenBackCollector } from "./lean-direct-taken-back.ts";
 import type { DirectCtx, DirectVerdict } from "./lean-direct-types.ts";
 import { directVerifyDeps, directVerifyOutcome } from "./lean-direct-verify.ts";
 import type { DirectVerify } from "./lean-direct-verify.ts";
+import { dispatchRefusalRow } from "./lean-dispatch-refusal.ts";
 import { type TicketReviewRecord, reviewDirect } from "./lean-ticket-review.ts";
 /**
  * lean-direct-step — the `direct` step: a first developer child, a finisher, one fold, one telemetry gate.
@@ -196,6 +197,7 @@ export async function runDirectAttempt(
     const budget = deps.arm(cfg.buildRow, share);
     if (killed()) return false;
     const signal = combinedSignal(ctx.signal, budget.opts.signal);
+    const startedAt = Date.now();
     try {
       const result = await deps.dispatch(
         { role: "developer", prompt, cwd: wt },
@@ -211,6 +213,8 @@ export async function runDirectAttempt(
       budget.fired(result);
       return result.ok && result.stopReason !== "length";
     } catch (err) {
+      const row = dispatchRefusalRow(err, "developer", startedAt, !!ctx.signal?.aborted);
+      if (row !== undefined) rows.push(row);
       died ??= err as Error;
       traceWarn(
         `lean/direct: the child in ${wt} ended without an answer (${(err as Error).message})`,

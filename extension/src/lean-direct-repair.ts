@@ -17,6 +17,7 @@ import type { DirectStepDeps } from "./lean-direct-step.ts";
 import { buildDirectTakenBack } from "./lean-direct-taken-back.ts";
 import { directVerifyDeps, directVerifyOutcome } from "./lean-direct-verify.ts";
 import type { DirectVerify } from "./lean-direct-verify.ts";
+import { dispatchRefusalRow } from "./lean-dispatch-refusal.ts";
 import { porcelain } from "./lean/build-git.ts";
 import type { HandlerCtx } from "./lean/engine.ts";
 import type { PiSpec } from "./lean/spec.ts";
@@ -253,17 +254,30 @@ export async function runDirectRepair(
     const budget = deps.arm(cfg.buildRow);
     if (killed()) return;
     const signal = combinedSignal(ctx.signal, budget.opts.signal);
-    const result = await deps.dispatch(
-      { role: "developer", prompt: text, cwd: wt },
-      {
-        writeFence: directWriteFence(wt, ctx.repoRoot, ctx.issue),
-        ...budget.opts,
-        ...(signal === undefined ? {} : { signal }),
-        extraArgs: ["--no-skills"],
-      },
-    );
-    budget.fired(result);
-    dispatches = [...dispatches, dispatchUsageRow(result)];
+    const childStartedAt = Date.now();
+    try {
+      const result = await deps.dispatch(
+        { role: "developer", prompt: text, cwd: wt },
+        {
+          writeFence: directWriteFence(wt, ctx.repoRoot, ctx.issue),
+          ...budget.opts,
+          ...(signal === undefined ? {} : { signal }),
+          extraArgs: ["--no-skills"],
+        },
+      );
+      budget.fired(result);
+      dispatches = [...dispatches, dispatchUsageRow(result)];
+    } catch (err) {
+      const refusal = dispatchRefusalRow(
+        err,
+        "developer",
+        childStartedAt,
+        ctx.signal?.aborted === true,
+      );
+      if (refusal !== undefined) dispatches = [...dispatches, refusal];
+      if (typeof err === "object" && err !== null) Object.assign(err, { dispatches });
+      throw err;
+    }
   };
   const reverted: string[] = [];
   const foldAt = async (at: string) => {

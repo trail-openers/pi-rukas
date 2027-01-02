@@ -366,7 +366,7 @@ export function registerPlanTool(pi: ExtensionAPI) {
           text: renderPlanResult(result, dryRun),
           toolUses: [],
           ms: 0,
-          exitCode: result.cancelled ? 143 : 0,
+          exitCode: null,
           ...(result.cancelled ? { killCause: "abort" as const } : {}),
           // #1541 review (HIGH) — if the steer never lands, the stand-in names
           // where the answer still lives: the filed issue. A plan that filed is

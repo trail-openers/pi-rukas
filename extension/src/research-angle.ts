@@ -9,6 +9,11 @@
  * `parallel-outcome:` / `backend:` markers sit at the END of a reply — the
  * fallback classifier must see them, not the 500-char summary.
  */
+import {
+  dispatchCauseText,
+  dispatchResultForFailure,
+  isEmptyDispatchResult,
+} from "./dispatch-empty-cause.ts";
 import type { ResearchDispatchFn } from "./research-driver.ts";
 import { RESEARCH_DISPATCH_TIMEOUT_MS, RESEARCH_EXTRA_ARGS } from "./research-driver.ts";
 import { type ParallelOutcome, wigoloAnglePrompt } from "./research-fallback.ts";
@@ -50,6 +55,7 @@ export async function runResearchAngle(
       ? `${ctx.fallbackLine}${ctx.priorBlock}${a.prompt}`
       : `${ctx.fallbackLine}${ctx.priorBlock}${wigoloAnglePrompt(a, surfaceForAngle(a.name), reason ?? "unparseable")}`;
   let r: Awaited<ReturnType<ResearchDispatchFn>>;
+  const childStartedAt = Date.now();
   try {
     r = await dispatch(
       pi,
@@ -64,6 +70,12 @@ export async function runResearchAngle(
     );
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
+    const refusal = dispatchResultForFailure(
+      err,
+      "explore",
+      Date.now() - childStartedAt,
+      ctx.signal?.aborted === true,
+    );
     trace(`research-driver: dispatch rejected for ${a.name}: ${msg}`);
     return {
       name: a.name,
@@ -72,6 +84,7 @@ export async function runResearchAngle(
       claims: [],
       backend,
       failure: msg,
+      ...(refusal === undefined ? {} : { cause: dispatchCauseText(refusal) }),
       fullText: `dispatch rejected: ${msg}`,
     };
   }
@@ -102,6 +115,7 @@ export async function runResearchAngle(
             ? "0 report_research_claim calls — reporter may not have loaded (check pi version / --extension)"
             : "returned no structured claims",
     rawClaimCalls: rawCalls,
+    ...(isEmptyDispatchResult(r) ? { cause: dispatchCauseText(r) } : {}),
     fullText: r.text,
   };
 }

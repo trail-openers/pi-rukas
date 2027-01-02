@@ -4,6 +4,7 @@ import { refusalLoopBody } from "./async-jobs-report.ts";
 import { execWithSignal } from "./exec-cancel.ts";
 import { TICKET_REVIEW_ROW_MAX } from "./lean-direct-fields.ts";
 import { closeScratch, openScratch } from "./lean-direct-proof-review-tree.ts";
+import { dispatchRefusalRow } from "./lean-dispatch-refusal.ts";
 import type { BuildExec } from "./lean/build-types.ts";
 import { leanChildOpts } from "./lean/child-opts.ts";
 import type { DirectProgressObserver } from "./lean/direct-progress.ts";
@@ -79,10 +80,12 @@ function lensRow(summary: LensReviewSummary, complete: boolean): DispatchUsageRo
   return dispatchUsageRow({
     role: "lens-review",
     ok: complete,
-    text: "",
+    text: summary.verdict,
     toolUses: [],
     ms: summary.lenses.reduce((total, lens) => total + lens.ms, 0),
-    exitCode: 0,
+    exitCode: null,
+    started: summary.lenses.length > 0,
+    terminal: { kind: "none" },
     usage: summary.usage,
     gateIntegrityEvents: summary.gateIntegrityEvents,
   });
@@ -138,6 +141,7 @@ async function adversarialReviewer(
     const stopped = noTime(o, rows);
     if (stopped !== undefined) return stopped;
     const childBoundMs = remainingBound(o);
+    const startedAt = Date.now();
     try {
       const result = await runAdversarialLoop(
         {
@@ -184,6 +188,13 @@ async function adversarialReviewer(
         };
       why = result.text || "the adversarial reviewer returned no readable verdict";
     } catch (err) {
+      const row = dispatchRefusalRow(
+        err,
+        "adversarial-review",
+        startedAt,
+        o.signal?.aborted === true,
+      );
+      if (row !== undefined) rows.push(row);
       why = `the adversarial reviewer could not run: ${(err as Error).message}`;
     }
   }
@@ -214,6 +225,7 @@ async function lensReviewer(
     }
     let ledgerWrite: Promise<import("./lens-ledger.ts").LensLedgerOutcome> | undefined;
     let released = false;
+    const startedAt = Date.now();
     try {
       const summary = await runLensReview({
         cwd: scratch,
@@ -271,6 +283,8 @@ async function lensReviewer(
       if (!incomplete) return { complete: true, findings: lensFindings(summary), rows };
       why = releaseNote ?? summary.note ?? `lens review ended ${summary.verdict}`;
     } catch (err) {
+      const row = dispatchRefusalRow(err, "lens-review", startedAt, o.signal?.aborted === true);
+      if (row !== undefined) rows.push(row);
       why = `the lens reviewer could not run: ${(err as Error).message}`;
     } finally {
       if (!released) await admission.release(ledgerWrite);

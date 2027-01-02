@@ -17,7 +17,7 @@ import * as dispatchDeck from "./dispatch-deck.ts";
 import { spawnWithDirectProgress } from "./lean/direct-progress.ts";
 import { extractFindings } from "./lens-findings-extract.ts";
 import { isProviderContextLengthFailure } from "./lens-provider-cause.ts";
-import { failedLensRow } from "./lens-review-child-failure.ts";
+import { failedLensRow, lensAttemptFailure } from "./lens-review-child-failure.ts";
 import { lensRetryAllowed } from "./lens-review-child-kill-cause.ts";
 import type { LensChildRunOpts } from "./lens-review-child-opts.ts";
 import { deliverLensSteer } from "./lens-review-child-stdin.ts";
@@ -316,7 +316,7 @@ export async function runLensChild(opts: {
           lastError = undefined;
           break; // success
         }
-        lastError = `attempt ${attempts}/${MAX_LENS_ATTEMPTS}: exit ${result.exitCode ?? "?"}`;
+        lastError = `attempt ${attempts}/${MAX_LENS_ATTEMPTS}: ${lensAttemptFailure(result)}`;
       } catch (err) {
         lastError = `attempt ${attempts}/${MAX_LENS_ATTEMPTS}: spawn failed: ${(err as Error).message}`;
       }
