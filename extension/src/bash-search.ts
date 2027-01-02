@@ -440,6 +440,8 @@ function parseCommand(
   if (fromXargs && context.piped) {
     // A plain grep reads the files it is handed, like `cat`; only a walk of an unknown path is refused.
     if (context.pipeline?.unknown && recursive) return { parsed: false, calls: [] };
+    // It stays a path nobody could resolve, so a search for a secret's name is still refused.
+    if (context.pipeline?.unknown) roots = [...roots, { text: "", dyn: true }];
     if (context.pipeline !== undefined) roots = [...roots, ...context.pipeline.roots];
   }
   if (recursive && roots.length === 0 && context.piped && inherited === undefined && fromXargs) {

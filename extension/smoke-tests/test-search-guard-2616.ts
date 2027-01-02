@@ -255,6 +255,7 @@ try {
       `cd ${worktree} && ls -a | xargs grep -r foo`,
       `cd ${worktree} && git ls-files .. | xargs grep -r foo`,
       `cd ${worktree} && git ls-files | xargs rg foo`,
+      `cd ${worktree} && printf '${outside}/input.txt' | xargs grep API_TOKEN`,
       `cd ${worktree} && grep -v x < list | xargs grep -r foo`,
       `cd ${worktree} && rg --pre cat foo`,
       `rg -c foo ${home}`,
