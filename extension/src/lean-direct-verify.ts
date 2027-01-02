@@ -1,5 +1,4 @@
 import { existsSync } from "node:fs";
-import { execp } from "./exec.ts";
 import {
   directBaselineExcuse,
   directRosterBaseline,
@@ -46,8 +45,6 @@ import { UNPREPARED_GATE, detectedNote } from "./lean-unprepared.ts";
 import { assertSafeRef } from "./lean/../worktree-loss.ts";
 import { porcelain } from "./lean/build-git.ts";
 import { detectSuite } from "./lean/config-detect.ts";
-import { loadWorkConfig } from "./lean/config.ts";
-import { fetchIssueBody } from "./lean/io.ts";
 import {
   assertSpecifyWorktreeOwned,
   specifyBranch,
@@ -57,6 +54,7 @@ import type { PreexistingTierRecord, ProjectRosterRecord } from "./lean/state-ou
 import { rosterNewlyFailing } from "./lean/state-outcome-maps.ts";
 import { tierTimeoutMs } from "./lean/tier-minutes.ts";
 import { confirmTierRedFrom, probeTierAtBase, tierExitCode } from "./lean/verify-baseline.ts";
+import { toVerifyCmdInfra } from "./lean/verify-cmd.ts";
 import type { VerifyDeps } from "./lean/verify-deps.ts";
 import { commandsFailedAsExecuted, specCriteriaFor } from "./lean/verify-reads.ts";
 import { buildProjectRoster } from "./lean/verify-roster.ts";
@@ -234,7 +232,15 @@ export async function directVerifyOutcome(
     await resetGateTree(deps.exec, wt, head);
     return result;
   };
-  const tiers = tiersOf(config.verify, undefined);
+  const configuredFull = config.verify.full?.trim() ? config.verify.full : undefined;
+  const verifyCmd =
+    found === undefined && configuredFull === undefined && deps.readVerifyCmd !== undefined
+      ? await deps.readVerifyCmd(wt, head).catch((err: unknown) => {
+          throw toVerifyCmdInfra(err);
+        })
+      : undefined;
+  const fullTier = configuredFull ?? verifyCmd;
+  const tiers = tiersOf({ ...config.verify, full: fullTier }, undefined);
   const unsound = await canaryFailure(
     tiers.map(([, cmd]) => cmd),
     wt,
@@ -270,7 +276,7 @@ export async function directVerifyOutcome(
       // The roster may run two suites (head, then base), each under this timeout.
       timeoutMs: Math.max(1, Math.min(timeoutMs, Math.floor(left() / 2))),
       config: config.verify,
-      fullTier: config.verify.full,
+      fullTier,
       unconfirmed: found !== undefined,
       legSeconds: rosterLeg,
       now: ctx.now,
@@ -488,11 +494,4 @@ export async function directVerifyOutcome(
   });
 }
 
-/** The direct gate's dependencies in production form: the same wiring `verifyDeps()` builds. */
-export function directVerifyDeps(): VerifyDeps {
-  return {
-    exec: (cmd, opts) => execp(cmd, opts ?? {}),
-    loadConfig: (repoRoot, baseSha) => loadWorkConfig(execp, repoRoot, baseSha),
-    fetchIssueBody,
-  };
-}
+export { directVerifyDeps } from "./direct-verify-deps.ts";

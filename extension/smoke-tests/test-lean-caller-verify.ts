@@ -181,7 +181,9 @@ async function ready(files: Record<string, string>, caller: Caller | undefined, 
     handlers.specify = async () => ({ kind: "budget", limit: "turns", value: 1, used: 1, reason: "out of scope" });
     handlers.handback = async () => ({ kind: "done" });
     await dirty?.(dir);
-    const run = (await runLean({ repoRoot: dir, issue: 7, handlers, seed: { version: "t", baseSha: base, directFirst: true, ...seed, ...(caller === undefined ? {} : { callerVerify: caller }) } as never })).run;
+    const run = (await withEnv({ PI_ENSEMBLE_LEAN_DIRECT_LAND: undefined }, async () =>
+      (await runLean({ repoRoot: dir, issue: 7, handlers, seed: { version: "t", baseSha: base, directFirst: true, ...seed, ...(caller === undefined ? {} : { callerVerify: caller }) } as never })).run,
+    ));
     const step = run.steps[0]?.outcome as Record<string, unknown> | undefined;
     const why = `${String((step?.failedRules as string[] | undefined)?.[0])} ${String(step?.message ?? "")}`;
     return { step, why, fetches, stored: loadRun(dir, 7)?.callerVerify, run };

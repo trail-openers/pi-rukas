@@ -41,12 +41,15 @@ async function drive(
   config: string | undefined,
   body: () => Promise<string>,
   intake = "derive",
+  env: Record<string, string | undefined> = { PI_ENSEMBLE_LEAN_DIRECT_LAND: undefined },
+  extraFiles: Record<string, string> = {},
+  seed: { unprepared?: "draft" } = {},
 ) {
   const { dir, cleanup } = tempGitRepo(tag);
-  const base = worktreeCommit(
-    dir,
-    config === undefined ? { README: "x\n" } : { ".pi/work.json": config },
-  );
+  const base = worktreeCommit(dir, {
+    ...(config === undefined ? { README: "x\n" } : { ".pi/work.json": config }),
+    ...extraFiles,
+  });
   const calls = { fetches: 0, children: 0, posts: 0 };
   const undo = setLeanCommentPoster(async () => {
     calls.posts++;
@@ -75,17 +78,14 @@ async function drive(
     // Nothing past `ready` belongs to this case: a run that got there is already wrong.
     handlers.specify = async () => ({ kind: "budget", reason: "out of scope" });
     let result: Awaited<ReturnType<typeof runLean>> | undefined;
-    await withEnv(
-      { PI_ENSEMBLE_LEAN_SPEC_INTAKE: intake },
-      async () => {
-        result = await runLean({
-          repoRoot: dir,
-          issue: 2511,
-          handlers,
-          seed: { version: "t", baseSha: base },
-        });
-      },
-    );
+    await withEnv({ PI_ENSEMBLE_LEAN_SPEC_INTAKE: intake, ...env }, async () => {
+      result = await runLean({
+        repoRoot: dir,
+        issue: 2511,
+        handlers,
+        seed: { version: "t", baseSha: base, ...seed },
+      });
+    });
     if (result === undefined) throw new Error("no run");
     return { result, doc: leanIssueResult(result.run, result.code), calls };
   } finally {
@@ -127,6 +127,90 @@ for (const [tag, config, names] of [
   assert(
     calls.posts === 0 && result.run.steps.length === 1,
     `${label}: no reporting step ran and nothing was posted (${calls.posts} posts, ${result.run.steps.length} steps)`,
+  );
+}
+
+// ── A CI-bound run needs a full tier at ready, before the issue or a model is read.
+{
+  const { result, doc, calls } = await drive(
+    "setup-no-full",
+    JSON.stringify({ version: 1, verify: { test: "pytest {file}" } }),
+    async () => "no contract",
+    "require",
+    { PI_ENSEMBLE_LEAN_DIRECT_LAND: "1" },
+    {},
+  );
+  assert(
+    result.state === "handed-back" &&
+      result.code === 10 &&
+      doc.failure?.kind === "setup" &&
+      (doc.failure?.message ?? "").includes("no full verify tier"),
+    `missing full tier is a setup refusal at ready (${result.state}/${result.code}, ${JSON.stringify(doc.failure)})`,
+  );
+  assert(
+    calls.fetches === 0 && calls.children === 0 && calls.posts === 0,
+    `the refusal happens before the issue, a child, or a report (${JSON.stringify(calls)})`,
+  );
+}
+
+// ── Attempts always reach CI, so they need the tier even with landing off.
+{
+  const { result, doc, calls } = await drive(
+    "setup-attempts-no-full",
+    JSON.stringify({
+      version: 1,
+      verify: { test: "pytest {file}" },
+      lean: { direct: "attempts" },
+    }),
+    async () => "no contract",
+    "require",
+    { PI_ENSEMBLE_LEAN_DIRECT_LAND: undefined },
+    {},
+  );
+  assert(
+    result.state === "handed-back" &&
+      doc.failure?.kind === "setup" &&
+      (doc.failure?.message ?? "").includes("no full verify tier") &&
+      calls.fetches === 0 &&
+      calls.children === 0,
+    `attempts missing full tier is refused before the issue or a child (${JSON.stringify(doc.failure)}, ${JSON.stringify(calls)})`,
+  );
+}
+
+// ── An unprepared attempts run still cannot bypass the CI tier check.
+{
+  const { result, doc, calls } = await drive(
+    "setup-attempts-unprepared-no-full",
+    JSON.stringify({ version: 1, lean: { direct: "attempts" } }),
+    async () => "no contract",
+    "require",
+    { PI_ENSEMBLE_LEAN_DIRECT_LAND: undefined },
+    {},
+    { unprepared: "draft" },
+  );
+  assert(
+    result.state === "handed-back" &&
+      doc.failure?.kind === "setup" &&
+      (doc.failure?.message ?? "").includes("no full verify tier") &&
+      calls.fetches === 0 &&
+      calls.children === 0,
+    `unprepared attempts missing full tier is refused before the issue or a child (${JSON.stringify(doc.failure)}, ${JSON.stringify(calls)})`,
+  );
+}
+
+// ── A committed fallback satisfies that ready check at the base.
+{
+  const { result, doc, calls } = await drive(
+    "setup-verify-cmd-full",
+    JSON.stringify({ version: 1, verify: { test: "pytest {file}" } }),
+    async () => block(SPEC),
+    "require",
+    { PI_ENSEMBLE_LEAN_DIRECT_LAND: "1" },
+    { ".pi/verify-cmd": "true\n" },
+  );
+  assert(
+    result.run.steps[0]?.outcome?.kind === "ok" && calls.fetches === 1,
+    `ready accepts .pi/verify-cmd as the full tier before reading the issue (${JSON.stringify(result.run.steps[0]?.outcome)}, ${JSON.stringify(calls)})`,
   );
 }
 

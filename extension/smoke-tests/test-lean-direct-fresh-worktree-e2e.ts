@@ -126,6 +126,7 @@ const ENV: Record<string, string | undefined> = {
   PI_ENSEMBLE_ALLOW_LIVE_SPAWN: "1",
   PI_ENSEMBLE_LEAN_PROJECT_ROSTER: "0",
   PI_ENSEMBLE_LEAN_DIRECT_FIRST: undefined,
+  PI_ENSEMBLE_LEAN_DIRECT_LAND: undefined,
   PI_ENSEMBLE_QUIET_STATUS: "1",
   PI_ENSEMBLE_HANDOFF_CHANNEL: "host",
   // The identity the fold's own `git commit` signs with. The step's executor is the production

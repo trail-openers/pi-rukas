@@ -117,6 +117,11 @@ const VALID = JSON.stringify(
       "verify.full falls back to the committed .pi/verify-cmd, first non-comment line",
     );
     assert(cfg.autoMerge === false, "the fallback still does not enable auto-merge");
+    const stepCfg = await loadWorkConfig(execp, repoRoot, baseSha, false);
+    assert(
+      stepCfg.verify.full === undefined,
+      "step config leaves the fallback to the reader at the step's own commit",
+    );
   } finally {
     cleanup();
   }

@@ -19,6 +19,7 @@ import { DERIVE_DEFAULT_BUDGET } from "./derive-budget.ts";
 import { protectedPathProblem } from "./protected-globs.ts";
 import { SPEC_INTAKE_VALUES, type SpecIntake } from "./spec-intake-switch.ts";
 import { tierMinutesProblem } from "./tier-minutes.ts";
+import { verifyCmdAtHead } from "./verify-cmd.ts";
 
 export interface Budget {
   turns: number;
@@ -237,14 +238,6 @@ export function defaultConfig(verifyFull?: string): WorkConfig {
   };
 }
 
-/** First non-comment, non-blank line — the same reader the old verify-cmd used. */
-function firstLine(content: string): string | undefined {
-  return content
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .find((l) => l.length > 0 && !l.startsWith("#"));
-}
-
 /**
  * The shipped defaults plus the own, validated keys of the file's `budgets`. A file row is copied by its three
  * named fields rather than spread, which is what keeps a prototype-polluting key out of the result.
@@ -441,12 +434,12 @@ async function committedConfig(
   exec: ConfigExec,
   repoRoot: string,
   baseSha: string,
+  useVerifyCmd = true,
 ): Promise<WorkConfig> {
   const raw = await gitShow(exec, repoRoot, `${baseSha}:.pi/work.json`);
   if (raw === undefined) {
     // No config: fall back to the committed .pi/verify-cmd for the full tier.
-    const verifyCmd = await gitShow(exec, repoRoot, `${baseSha}:.pi/verify-cmd`);
-    const full = verifyCmd === undefined ? undefined : firstLine(verifyCmd);
+    const full = useVerifyCmd ? await verifyCmdAtHead(exec, repoRoot, baseSha) : undefined;
     return defaultConfig(full);
   }
   let obj: unknown;
@@ -493,7 +486,12 @@ async function committedConfig(
 }
 
 /** Load the run's config: the committed one, the caller's commands in its gaps (`lean-caller-verify.ts`). */
-export const loadWorkConfig: typeof committedConfig = async (exec, repoRoot, baseSha) =>
-  withCallerVerify(await committedConfig(exec, repoRoot, baseSha), async () =>
-    firstLine((await gitShow(exec, repoRoot, `${baseSha}:.pi/verify-cmd`)) ?? ""),
+export const loadWorkConfig: typeof committedConfig = async (
+  exec,
+  repoRoot,
+  baseSha,
+  useVerifyCmd = true,
+) =>
+  withCallerVerify(await committedConfig(exec, repoRoot, baseSha, useVerifyCmd), async () =>
+    verifyCmdAtHead(exec, repoRoot, baseSha),
   );

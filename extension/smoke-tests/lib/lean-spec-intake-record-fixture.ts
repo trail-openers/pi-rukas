@@ -70,7 +70,7 @@ const CHILD_ROW: DispatchResult = {
 const EMPTY_CONFIG: WorkConfig = {
   version: 1,
   autoMerge: false,
-  verify: { test: "pytest {file}" },
+  verify: { test: "pytest {file}", full: "true" },
   budgets: {},
 };
 

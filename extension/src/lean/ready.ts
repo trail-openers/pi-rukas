@@ -43,6 +43,7 @@ import { NO_BLOCK_RULE, type PiSpec, readiness } from "./spec.ts";
 import type { DerivedSpec } from "./state-derived-spec.ts";
 import type { BudgetArms, DispatchUsageRow } from "./step-budget.ts";
 import { oneLine } from "./text-fence.ts";
+import { verifyCmdAtHead } from "./verify-cmd.ts";
 
 // Re-exported so the seed stays a leaf: consumers reach for the run's base here.
 export { leanSeed } from "./seed.ts";
@@ -80,6 +81,8 @@ export interface ReadyDeps {
   issueTitle: (repoRoot: string, issue: number) => Promise<string>;
   /** The run's config at its base, for the mode and the child's budget. */
   loadConfig: (repoRoot: string, baseSha: string) => Promise<WorkConfig>;
+  /** The committed full-tier fallback at the run's base, supplied by production. */
+  readVerifyCmd?: (repoRoot: string, baseSha: string) => Promise<string | undefined>;
   /** One read-only drafting child, armed with its own budget. */
   dispatch: DeriveDispatch;
   /** The budget arms; `armBudget` in production, injectable so a case can force a stop. */
@@ -106,7 +109,8 @@ export function readyDeps(headless: boolean): ReadyDeps {
   return {
     fetchBody: fetchIssueBody,
     issueTitle: derive.issueTitle,
-    loadConfig: (repoRoot, baseSha) => loadWorkConfig(execp, repoRoot, baseSha),
+    loadConfig: (repoRoot, baseSha) => loadWorkConfig(execp, repoRoot, baseSha, false),
+    readVerifyCmd: (repoRoot, baseSha) => verifyCmdAtHead(execp, repoRoot, baseSha),
     dispatch: derive.dispatch,
     ...(derive.arm === undefined ? {} : { arm: derive.arm }),
     mainlineWhy: async (repoRoot) => (await mainlineSha(repoRoot)).why,
@@ -205,7 +209,13 @@ export async function readyOutcome(
   if (!proof.ok) return { kind: "fail", facts: { failedRules: [proof.rule] } };
   // The repository's setup, before the issue is read and before any child is billed.
   const load = () => d.loadConfig(repoRoot, baseSha);
-  const setup = await readySetup(load, base.noRoster === true, base);
+  const readVerifyCmd = d.readVerifyCmd;
+  const setup = await readySetup(
+    load,
+    base.noRoster === true,
+    base,
+    readVerifyCmd === undefined ? undefined : () => readVerifyCmd(repoRoot, baseSha),
+  );
   if ("rule" in setup) return { kind: "setup", facts: { failedRules: [setup.rule] } };
   let body: string;
   try {

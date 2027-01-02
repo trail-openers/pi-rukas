@@ -63,6 +63,18 @@ const { assert, failures } = makeAssert();
   );
 }
 
+// The direct gate uses the same committed fallback reader as production CI.
+{
+  const r = await gate(
+    {},
+    { verify: { full: "" }, baseFiles: { ".pi/verify-cmd": "true\n" } },
+  );
+  assert(
+    r.runs.includes("full@head"),
+    `(fallback) the direct gate runs .pi/verify-cmd when verify.full is absent (${r.runs})`,
+  );
+}
+
 // The record says WHICH skip it was. `pytest -q tests` is not the command the roster ran: a whole-tree
 // run covered it, and the reason says so in those words. Only the same words are `identical`.
 {

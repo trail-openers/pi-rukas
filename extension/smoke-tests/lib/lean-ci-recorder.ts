@@ -33,7 +33,7 @@ import { spawnSync } from "node:child_process";
 import { rmSync } from "node:fs";
 import { detectForge } from "../../src/forge-detect.ts";
 import type { Forge } from "../../src/forge-types.ts";
-import type { CiDeps } from "../../src/lean/ci-deps.ts";
+import { ciDeps, type CiDeps } from "../../src/lean/ci-deps.ts";
 import { ciOutcome } from "../../src/lean/ci.ts";
 import { defaultConfig } from "../../src/lean/config.ts";
 import type { Budget } from "../../src/lean/config.ts";
@@ -49,6 +49,14 @@ export interface CiCase {
   full?: string;
   /** The `.pi/verify-cmd` line the seam answers (the fallback path). */
   verifyCmd?: string;
+  /** A different `.pi/verify-cmd` at the base, for the head-versus-base check. */
+  baseVerifyCmd?: string;
+  /** A committed `.pi/work.json` beside the fallback file. */
+  workJson?: object;
+  /** Use the production `ciDeps` reader against the committed fixture file. */
+  defaultVerifyCmdRead?: boolean;
+  /** Make the reader fail, to pin the infrastructure classification. */
+  verifyCmdFails?: boolean;
   /** The `gh pr view` reply (a single-read case; a poll uses `viewAt`). */
   view?: unknown;
   /** The base commit returned by the conflict-only pull-request API read. */
@@ -240,6 +248,9 @@ function logOpts(c: CiCase): Parameters<typeof ciLandLog>[1] {
     ...(c.noWorktree === true ? { noWorktree: true } : {}),
     ...(c.clockMs === undefined ? {} : { clockMs: c.clockMs }),
     ...(c.frozenBytes === undefined ? {} : { frozenFile: { ...c.frozenBytes } }),
+    ...(c.verifyCmd === undefined ? {} : { verifyCmd: c.verifyCmd }),
+    ...(c.baseVerifyCmd === undefined ? {} : { baseVerifyCmd: c.baseVerifyCmd }),
+    ...(c.workJson === undefined ? {} : { workJson: c.workJson }),
   };
 }
 
@@ -300,6 +311,7 @@ export async function run(c: CiCase): Promise<Ran> {
   let viewReads = 0;
   let checksReads = 0;
   const marker = c.full ?? c.verifyCmd ?? "";
+  const productionReadVerifyCmd = c.defaultVerifyCmdRead === true ? ciDeps().readVerifyCmd : undefined;
   const forgeAxis = c.forge ?? "github";
   const gitlab = forgeAxis === "gitlab" || forgeAxis === "self-hosted";
   // The publish step's URL is the ONE place the step may read the number from, so
@@ -414,7 +426,19 @@ export async function run(c: CiCase): Promise<Ran> {
         ? {}
         : { budgets: { ...defaultConfig().budgets, ci: { ...c.ciBudget } } }),
     }),
-    ...(c.verifyCmd === undefined ? {} : { readVerifyCmd: async () => c.verifyCmd }),
+    ...(c.verifyCmdFails === true
+      ? {
+          readVerifyCmd: async () => {
+            throw new Error("injected verify-cmd read failure");
+          },
+        }
+      : c.defaultVerifyCmdRead === true
+        ? productionReadVerifyCmd === undefined
+          ? {}
+          : { readVerifyCmd: productionReadVerifyCmd }
+        : c.verifyCmd === undefined
+          ? {}
+          : { readVerifyCmd: async () => c.verifyCmd }),
     // The forge seam the step reads the PR/MR through. On the GitHub axis this
     // goes through the SAME detection production uses (`detectForge` on a plain
     // `git init` clone answers `github` via the known-host table only when a

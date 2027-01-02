@@ -23,6 +23,7 @@ import { type ExecOpts, execp } from "../../src/exec.ts";
 import type { DirectRoster, DirectVerifyRecord } from "../../src/lean-direct-fields.ts";
 import type { DirectStepDeps } from "../../src/lean-direct-step.ts";
 import { loadWorkConfig } from "../../src/lean/config.ts";
+import { verifyCmdAtHead } from "../../src/lean/verify-cmd.ts";
 import { type Outcome, type Step, loadRun } from "../../src/lean/state.ts";
 import { probeWorktreePath } from "../../src/lean/verify-baseline.ts";
 import { ROSTER_REPORT_FILE } from "../../src/lean/verify-roster-command.ts";
@@ -345,7 +346,8 @@ export async function gate(
         },
         telemetry: {
           exec,
-          loadConfig: (root: string, base: string) => loadWorkConfig(execp, root, base),
+          loadConfig: (root: string, base: string) => loadWorkConfig(execp, root, base, false),
+          readVerifyCmd: (wt: string, head: string) => verifyCmdAtHead(execp, wt, head),
           fetchIssueBody: async () => ON_SPEC_BODY,
         },
         suiteFiles: suiteFilesOf("tests/retry_test.ts"),
