@@ -155,7 +155,8 @@ export function leanStepBound(arms: StepBoundArms, full: number, state: string):
     // every dispatch would be noise.
     const inert =
       cause === "row" ? undefined : `step deadline bound is inert: ${CAUSE_TEXT[cause]}`;
-    if (inert !== undefined) traceOnce(`${state}: ${inert}`);
+    // An explicit off switch is a valid configuration, not a fault to warn about.
+    if (inert !== undefined && cause !== "switch") traceOnce(`${state}: ${inert}`);
     return { boundMs: full, clamped: false, ...(inert === undefined ? {} : { inert }) };
   }
   const allowance = handoffDispatchTimeoutMs();

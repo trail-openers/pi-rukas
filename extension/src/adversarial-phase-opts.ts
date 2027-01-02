@@ -8,7 +8,7 @@ export function runPhaseOptions(
   signal: AbortSignal,
   orchestratorJobId: string,
 ): RunPhaseOpts {
-  return {
+  const opts: RunPhaseOpts = {
     runId,
     signal,
     orchestratorJobId,
@@ -28,10 +28,15 @@ export function runPhaseOptions(
       ? {}
       : { stallWindowMinutes: params.stallWindowMinutes }),
     ...(params.signal === undefined ? {} : { budgetSignal: params.signal }),
-    get childBoundGraceMs() {
-      return params.childBoundGraceMs;
-    },
     onProgress: params.onProgress,
     ...(params.progress === undefined ? {} : { progress: params.progress }),
   };
+  if (params.childBoundGraceMs !== undefined) {
+    Object.defineProperty(opts, "childBoundGraceMs", {
+      enumerable: true,
+      configurable: true,
+      get: () => params.childBoundGraceMs,
+    });
+  }
+  return opts;
 }

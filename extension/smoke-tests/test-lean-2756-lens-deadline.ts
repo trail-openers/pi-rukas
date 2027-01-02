@@ -30,6 +30,7 @@ mock.module(new URL("../src/work-driver-failure-taxonomy.ts", import.meta.url).h
   jitteredMs: () => 0,
 }));
 
+const { lensReviewChildOpts } = await import("../src/lens-review-child-opts.ts");
 const { runLensChild } = await import("../src/lens-review-child.ts");
 const { runLensReview } = await import("../src/lens-review.ts");
 const { lensHostSlotStats, withLensModelSlot } = await import("../src/lens-model-slots.ts");
@@ -123,4 +124,10 @@ await withEnv(
     console.log("✓ a queued lens reads the bound once, when its attempt starts");
   },
 );
+const frozen = Object.freeze({ diff: "d", cwd: "/tmp", childBoundMs: 1_000 });
+const copied = lensReviewChildOpts(frozen, { cwd: "/tmp/other" });
+if (copied.cwd !== "/tmp/other" || copied.diff !== "d" || copied.childBoundMs !== 1_000) {
+  throw new Error("frozen lens options could not be copied with overrides");
+}
+console.log("✓ frozen lens options accept child overrides");
 rmSync(root, { recursive: true, force: true });

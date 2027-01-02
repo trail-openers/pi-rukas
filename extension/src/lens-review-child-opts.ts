@@ -8,9 +8,9 @@ export function lensReviewChildOpts<T extends { callerCwd?: string }, O extends 
   overrides: O,
 ): Omit<T, "callerCwd"> & O {
   const descriptors = Object.fromEntries(
-    Object.entries(Object.getOwnPropertyDescriptors(opts)).filter(
-      ([key, descriptor]) => key !== "callerCwd" && descriptor.enumerable,
-    ),
+    Object.entries(Object.getOwnPropertyDescriptors(opts))
+      .filter(([key, descriptor]) => key !== "callerCwd" && descriptor.enumerable)
+      .map(([key, descriptor]) => [key, { ...descriptor, configurable: true }]),
   );
   const result = Object.create(Object.prototype, descriptors);
   Object.defineProperties(result, Object.getOwnPropertyDescriptors(overrides));
