@@ -55,7 +55,11 @@ export function apply(drive: Drive, run: LeanRun, outcome: Outcome): LeanRun {
     // a reading of the record rather than a restatement of the pair.
     if (!landEarned(run)) return endRun(drive, run, "handed-back", landRefusal(run));
   }
-  const advanced: LeanRun = { ...run, state: moved.state, counters: moved.counters };
+  const advanced: LeanRun = {
+    ...run,
+    state: moved.state,
+    counters: moved.counters,
+  };
   if (isTerminal(advanced.state)) {
     // `advanced`, not `run`: the step that carried the run here is on the log only in that copy.
     return endRun(
@@ -113,6 +117,7 @@ export function buildRun(opts: RunLeanOpts): LeanRun {
     branch: seed.branch ?? "",
     unprepared: seed.unprepared,
     callerVerify: seed.callerVerify,
+    ...(opts.requiredOutputs === undefined ? {} : { requiredOutputs: opts.requiredOutputs }),
     ...(adopt === undefined ? {} : { adopt }),
   });
 }

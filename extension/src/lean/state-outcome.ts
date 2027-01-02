@@ -123,6 +123,8 @@ const OWNER_OF_FIELD: Readonly<Record<string, LeanState | readonly LeanState[]>>
   // The only steps that may name the channel they reported on.
   channel: REPORTING_STATES,
   dispatches: DISPATCH_STATES,
+  // Only the direct developer step can record a required-output miss.
+  missingRequiredOutputs: "direct",
   // Only `ready` may record a derived contract: a step that never ran the deriving
   // child has no evidence for a contract no author wrote.
   derivedSpec: "ready",
@@ -186,7 +188,9 @@ const OWNER_OF_FIELD: Readonly<Record<string, LeanState | readonly LeanState[]>>
  * never dispatched records nothing: `[]` would put a key saying "zero children" where the
  * truth is "this step is not one that dispatches".
  */
-function rowsField(rows: DispatchUsageRow[]): { dispatches?: DispatchUsageRow[] } {
+function rowsField(rows: DispatchUsageRow[]): {
+  dispatches?: DispatchUsageRow[];
+} {
   return rows.length === 0 ? {} : { dispatches: rows };
 }
 
@@ -263,6 +267,24 @@ export function outcomeProblem(oc: Record<string, unknown>, state?: LeanState): 
   }
   // `posted` is the report steps' delivery claim, so it is a boolean or nothing: a truthy
   // string would survive a reader that asks `if (outcome.posted)`.
+  if (oc.missingRequiredOutputs !== undefined) {
+    if (
+      !Array.isArray(oc.missingRequiredOutputs) ||
+      oc.missingRequiredOutputs.length === 0 ||
+      oc.missingRequiredOutputs.some(
+        (name) => typeof name !== "string" || name === "" || name !== name.trim(),
+      )
+    )
+      return "outcome missingRequiredOutputs must be a non-empty string[] of names";
+    if (oc.kind === "delivered")
+      return "outcome missingRequiredOutputs is only carried by a fell-through direct verdict";
+    const seen = new Set<string>();
+    for (const name of oc.missingRequiredOutputs as string[]) {
+      const key = name.replace(/:$/, "").replace(/\s+/gu, " ").toLocaleLowerCase();
+      if (seen.has(key)) return `outcome missingRequiredOutputs contains duplicate ${name}`;
+      seen.add(key);
+    }
+  }
   if (oc.posted !== undefined && typeof oc.posted !== "boolean")
     return "outcome posted must be a boolean";
   for (const field of ["labelAttempted", "labelApplied"] as const) {
@@ -376,6 +398,9 @@ export function buildOutcome(oc: Record<string, unknown>, state?: LeanState): Ou
     ...(oc.channel === "host" || oc.channel === "forge" ? { channel: oc.channel } : {}),
     ...(typeof oc.report === "string" ? { report: oc.report } : {}),
     ...rowsField(validatedDispatches(oc.dispatches)),
+    ...(Array.isArray(oc.missingRequiredOutputs)
+      ? { missingRequiredOutputs: [...oc.missingRequiredOutputs] as string[] }
+      : {}),
     ...(isDirectHead(oc.directHead) ? { directHead: oc.directHead } : {}),
     // #2929 — the seeded adoption head survives the whitelist the loader runs every record
     // through, beside the kind that owns it (`adopted`, refused without it above).

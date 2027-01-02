@@ -17,7 +17,7 @@
  *
  */
 
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { errorOutcome } from "../src/lean/error-outcome.ts";
 import { INITIAL_COUNTERS, type LeanState, leanStateFile, loadRun } from "../src/lean/state.ts";
@@ -28,7 +28,14 @@ const { assert, failures } = makeAssert();
 const CLOCK = 1000;
 
 /** A usage report and a dispatch row, in the shape the dispatching steps write. */
-const USAGE = { input: 10, output: 3, cacheRead: 2, cacheWrite: 1, turns: 4, cost: 0.5 };
+const USAGE = {
+  input: 10,
+  output: 3,
+  cacheRead: 2,
+  cacheWrite: 1,
+  turns: 4,
+  cost: 0.5,
+};
 const ROW = { role: "developer", ms: 1_000, ok: true, usage: USAGE };
 
 /** The same row with a distinct `role`, so a byRole fold cannot merge the two. */
@@ -55,7 +62,15 @@ function seedWithOutcome(
     branch: `feature/issue-${issue}`,
     state: "handback",
     counters: INITIAL_COUNTERS,
-    steps: [{ key: `${issue}:${state}:0`, state, startedAt: CLOCK, endedAt: CLOCK, outcome }],
+    steps: [
+      {
+        key: `${issue}:${state}:0`,
+        state,
+        startedAt: CLOCK,
+        endedAt: CLOCK,
+        outcome,
+      },
+    ],
   };
   writeFileSync(leanStateFile(dir, issue), JSON.stringify(seed, null, 2), "utf8");
 }
@@ -84,7 +99,10 @@ const BAD: readonly [string, number, ReturnType<typeof direct>, RegExp][] = [
   [
     "a row with no usage report",
     72,
-    direct(72, { kind: "delivered", dispatches: [{ role: "developer", ms: 1, ok: true }] }),
+    direct(72, {
+      kind: "delivered",
+      dispatches: [{ role: "developer", ms: 1, ok: true }],
+    }),
     /usage must carry non-negative integer/,
   ],
   [
@@ -110,26 +128,42 @@ const BAD: readonly [string, number, ReturnType<typeof direct>, RegExp][] = [
     75,
     direct(75, {
       kind: "delivered",
-      dispatches: [{ role: "developer", ms: 1, ok: true, usage: { ...USAGE, input: 1e400 } }],
+      dispatches: [
+        {
+          role: "developer",
+          ms: 1,
+          ok: true,
+          usage: { ...USAGE, input: 1e400 },
+        },
+      ],
     }),
     /usage must carry non-negative integer/,
   ],
   [
     "a row whose ok is a string",
     76,
-    direct(76, { kind: "delivered", dispatches: [{ role: "developer", ms: 1, ok: "yes", usage: USAGE }] }),
+    direct(76, {
+      kind: "delivered",
+      dispatches: [{ role: "developer", ms: 1, ok: "yes", usage: USAGE }],
+    }),
     /\.ok must be a boolean/,
   ],
   [
     "a row with no role, which no byRole row can hold it",
     77,
-    direct(77, { kind: "delivered", dispatches: [{ role: "", ms: 1, ok: true, usage: USAGE }] }),
+    direct(77, {
+      kind: "delivered",
+      dispatches: [{ role: "", ms: 1, ok: true, usage: USAGE }],
+    }),
     /\.role must be a non-empty string/,
   ],
   [
     "a row whose ms is not finite",
     78,
-    direct(78, { kind: "delivered", dispatches: [{ role: "developer", ms: 1e400, ok: true, usage: USAGE }] }),
+    direct(78, {
+      kind: "delivered",
+      dispatches: [{ role: "developer", ms: 1e400, ok: true, usage: USAGE }],
+    }),
     /\.ms must be a finite number/,
   ],
   [
@@ -137,7 +171,10 @@ const BAD: readonly [string, number, ReturnType<typeof direct>, RegExp][] = [
     80,
     direct(80, {
       kind: "delivered",
-      dispatches: Array.from({ length: 17 }, (_, i) => ({ ...ROW, role: `r${String(i)}` })),
+      dispatches: Array.from({ length: 17 }, (_, i) => ({
+        ...ROW,
+        role: `r${String(i)}`,
+      })),
     }),
     /must hold at most 16 rows/,
   ],
@@ -231,7 +268,7 @@ for (const [label, issue, outcome, expected] of [
   // The throw path: the same rows, off an error, onto the record the handback
   // writes. `ReviewInfraError` carries `dispatches` for exactly this.
   const thrown = new Error("the fixer rewrote a frozen test") as Error & {
-    dispatches: typeof ROW[];
+    dispatches: (typeof ROW)[];
   };
   thrown.dispatches = [ROW];
   assert(
@@ -252,6 +289,80 @@ for (const [label, issue, outcome, expected] of [
     errorOutcome("not-ready", thrown).dispatches === undefined,
     "a step that dispatches nothing still records no rows — `review` and `ready` are added, not everything",
   );
+}
+
+// Required-output misses are direct-step evidence, not a field any state can forge.
+for (const [label, issue, state, outcome, expected] of [
+  [
+    "direct keeps the names",
+    91,
+    "direct",
+    { kind: "fell-through", missingRequiredOutputs: ["Gate table"] },
+    true,
+  ],
+  [
+    "ready cannot forge them",
+    92,
+    "ready",
+    { kind: "ok", missingRequiredOutputs: ["Gate table"] },
+    false,
+  ],
+] as const) {
+  const { dir, cleanup } = tempDir();
+  try {
+    seedWithOutcome(dir, issue, state, outcome);
+    let thrown: unknown;
+    let loaded: ReturnType<typeof loadRun> | undefined;
+    try {
+      loaded = loadRun(dir, issue);
+    } catch (err) {
+      thrown = err;
+    }
+    if (expected) {
+      assert(thrown === undefined, `${label} loads`);
+      assert(
+        loaded?.steps[0]?.outcome?.missingRequiredOutputs?.[0] === "Gate table",
+        `${label} survives the loader`,
+      );
+    } else {
+      assert(
+        thrown instanceof Error && thrown.message.includes("missingRequiredOutputs"),
+        `${label} is refused at load`,
+      );
+    }
+  } finally {
+    cleanup();
+  }
+}
+
+// The run-start declaration survives a resume and is validated on load.
+{
+  const { dir, cleanup } = tempDir();
+  try {
+    seedWithOutcome(dir, 97, "direct", { kind: "fell-through" });
+    const file = leanStateFile(dir, 97);
+    const seed = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
+    seed.requiredOutputs = ["Gate table"];
+    writeFileSync(file, JSON.stringify(seed), "utf8");
+    assert(
+      loadRun(dir, 97)?.requiredOutputs?.[0] === "Gate table",
+      "the run declaration survives loadRun",
+    );
+    seed.requiredOutputs = [];
+    writeFileSync(file, JSON.stringify(seed), "utf8");
+    let thrown: unknown;
+    try {
+      loadRun(dir, 97);
+    } catch (err) {
+      thrown = err;
+    }
+    assert(
+      thrown instanceof Error && thrown.message.includes("requiredOutputs"),
+      "loadRun refuses an empty run declaration",
+    );
+  } finally {
+    cleanup();
+  }
 }
 
 process.exit(failures());

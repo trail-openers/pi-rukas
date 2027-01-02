@@ -11,7 +11,15 @@ import {
   parseMaxTurns,
 } from "./dispatch-budget-params.ts";
 import { type RetryNotice, withProviderBackoff } from "./dispatch-retry.ts";
+import { stripModelOverride } from "./dispatch-spec.ts";
+export { stripModelOverride } from "./dispatch-spec.ts";
 import { type SteerSource, steerChild } from "./dispatch-steer.ts";
+import {
+  abortedDispatch,
+  requiredOutputJobFields,
+  requiredOutputParams,
+  withRequiredOutputContract,
+} from "./required-outputs.ts";
 import { excludeToolsFor } from "./role-tools.ts";
 import { ROLE_NAMES } from "./roles.ts";
 import { currentSessionRepoRoot } from "./session-repo-root.ts";
@@ -43,28 +51,6 @@ export interface DriverDeckOpts {
 }
 
 const MAX_PARALLEL = 10;
-
-// Issue #92: the agent must not pick subagent provider/model per dispatch —
-// that's a data-residency / jurisdiction-routing decision and belongs to the
-// user, via `/ensemble-model` or PI_ENSEMBLE_* env vars. The tool schemas no
-// longer declare a `model` field, but a misaligned client could still pass
-// one; strip it explicitly before the spec reaches spawnSpecialist. `lens`
-// (#1348) selects the per-lens model tier, so it is stripped too: only the
-// lens fan-out, which calls spawnSpecialist directly, may set it.
-export function stripModelOverride(spec: DispatchSpec): DispatchSpec {
-  if ("model" in spec || "lens" in spec) {
-    const {
-      model: _m,
-      lens: _l,
-      ...rest
-    } = spec as DispatchSpec & {
-      model?: unknown;
-      lens?: unknown;
-    };
-    return rest as DispatchSpec;
-  }
-  return spec;
-}
 
 /**
  * Refuse a PM dispatch of a WRITING role into the worktree of a live /work
@@ -177,6 +163,8 @@ export function dispatchCore(
   } = {},
 ): Promise<DispatchResult> {
   const stripped = stripModelOverride(spec);
+  const prepared = withRequiredOutputContract(stripped);
+  const outputFields = requiredOutputJobFields(prepared, opts);
   // Capture the parent root before the async job starts; its later work callback
   // may run outside the caller's AsyncLocalStorage context.
   const sessionRepoRoot = opts.sessionRepoRoot ?? currentSessionRepoRoot();
@@ -191,17 +179,7 @@ export function dispatchCore(
   // declared `killCause: "abort"` is what every downstream reader branches on
   // first (work-driver-failure-taxonomy.ts),
   // so a self-kill is never mistaken for a provider fault.
-  if (opts.signal?.aborted) {
-    return Promise.resolve({
-      role: stripped.role,
-      ok: false,
-      text: "",
-      toolUses: [],
-      ms: 0,
-      exitCode: 137,
-      killCause: "abort",
-    });
-  }
+  if (opts.signal?.aborted) return abortedDispatch(prepared, outputFields.reask);
   // #573 — derive the transcript path BEFORE dispatch so crash-resume can
   // locate the surviving session file. The driver calls beginDispatch with
   // this path; the spawn-side runId (from spec.runId or freshly minted) is
@@ -220,6 +198,7 @@ export function dispatchCore(
   const handle = startJob(pi, {
     label,
     role: stripped.role,
+    ...outputFields,
     ownerKind: "driver",
     // #838 — deck implies skipDeck=false: a deck-tagged driver job is
     // registered exactly like a PM job (the deck row is display/steer-only).
@@ -229,7 +208,7 @@ export function dispatchCore(
     deckLabel: opts.deck?.deckLabel ?? opts.deck?.label ?? label,
     onSlow,
     work: (signal, hooks) =>
-      spawnSpecialist(stripped, {
+      spawnSpecialist(prepared, {
         sessionRepoRoot,
         signal: opts.signal ? AbortSignal.any([signal, opts.signal]) : signal,
         onProgress: hooks.onProgress,
@@ -294,8 +273,13 @@ export function registerDispatchTools(pi: ExtensionAPI) {
   // in an import cycle with this module. The static range is schema, so Pi's
   // validator and codemode's tags state it; the live minutes ceiling is parsed.
   const budgetParams = {
+    ...requiredOutputParams,
     maxTurns: Type.Optional(
-      Type.Integer({ minimum: 1, maximum: MAX_TURNS_LIMIT, description: MAX_TURNS_DESCRIPTION }),
+      Type.Integer({
+        minimum: 1,
+        maximum: MAX_TURNS_LIMIT,
+        description: MAX_TURNS_DESCRIPTION,
+      }),
     ),
     maxMinutes: Type.Optional(Type.Integer({ minimum: 1, description: MAX_MINUTES_DESCRIPTION })),
   };
@@ -307,7 +291,9 @@ export function registerDispatchTools(pi: ExtensionAPI) {
       "Spawn EXACTLY ONE specialist (developer, ops, explore, adversarial-developer, code-review-specialist) and return a job handle immediately. **Use this whenever you need a single subagent.** If you need TWO OR MORE subagents to run simultaneously, use `dispatch_parallel` instead — never use `dispatch_parallel` with a single spec. The final report arrives later as a user message starting with `[ensemble:async]`. End your turn after dispatching unless you have other independent work to do.",
     parameters: Type.Object({
       role: Type.String({ description: roleDesc }),
-      prompt: Type.String({ description: "Task description for the specialist." }),
+      prompt: Type.String({
+        description: "Task description for the specialist.",
+      }),
       cwd: Type.Optional(
         Type.String({
           description: "Working directory; defaults to current cwd.",
@@ -327,17 +313,20 @@ export function registerDispatchTools(pi: ExtensionAPI) {
       const budget = budgetArms(params as { maxTurns?: unknown; maxMinutes?: unknown });
       assertNotDriverWorktree(spec);
       assertWithinCycleIssues(spec, ctx?.mode);
+      const prepared = withRequiredOutputContract(spec);
       const treeNote = await prepareDevelopTree(spec.role, spec.cwd);
-      // #1015 — the report's git-state line runs here; the child still gets spec unchanged.
+      // #1015 — the report's git-state line runs here; the child gets the same spec,
+      // plus the fixed report contract only when a declaration is present.
       const cwd = spec.cwd ?? process.cwd();
       const { jobId } = startJob(pi, {
         label: spec.role,
         role: spec.role,
+        ...requiredOutputJobFields(prepared),
         cwd,
         work: (signal, hooks) =>
           withProviderBackoff(
             (sig) =>
-              spawnSpecialist(spec, {
+              spawnSpecialist(prepared, {
                 sessionRepoRoot: ctx?.cwd,
                 signal: sig,
                 onProgress: hooks.onProgress,
@@ -410,6 +399,7 @@ export function registerDispatchTools(pi: ExtensionAPI) {
       // Defence in depth: drop any agent-supplied `model` from every spec.
       // Model choice is user-authority-only (see issue #92).
       const specs = rawSpecs.map(stripModelOverride);
+      const preparedSpecs = specs.map(withRequiredOutputContract);
       for (const spec of specs) {
         assertNotDriverWorktree(spec);
         assertWithinCycleIssues(spec, ctx?.mode);
@@ -423,7 +413,7 @@ export function registerDispatchTools(pi: ExtensionAPI) {
       const runId = makeRunId();
       const { batchId } = startBatch(pi, {
         batchLabel: "dispatch_parallel",
-        members: specs.map((spec, i) => {
+        members: preparedSpecs.map((spec, i) => {
           // #1991 — this member's arms, from the same index as the raw specs
           // (both arrays are the tool's `specs`, in order).
           const budget = budgets[i] ?? {};
@@ -433,14 +423,16 @@ export function registerDispatchTools(pi: ExtensionAPI) {
           const displayLabel = `${spec.role}[${tag}]`;
           // #1015 — per-member resolved cwd for the report's git-state line.
           const cwd = spec.cwd ?? process.cwd();
+          const prepared = spec;
           return {
             label: displayLabel,
             role: spec.role,
+            ...requiredOutputJobFields(prepared),
             cwd,
             work: (signal, hooks) =>
               withProviderBackoff(
                 (sig) =>
-                  spawnSpecialist(spec, {
+                  spawnSpecialist(prepared, {
                     sessionRepoRoot: ctx?.cwd,
                     runId,
                     seq: i,

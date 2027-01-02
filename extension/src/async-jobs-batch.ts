@@ -16,18 +16,24 @@ import {
   jobs,
   newJobId,
 } from "./async-jobs-registry.ts";
-import { type BatchReportInput, reportsGitState, totalTokens } from "./async-jobs-report.ts";
+import {
+  type BatchReportInput,
+  dispatchReportDone,
+  reportsGitState,
+  totalTokens,
+} from "./async-jobs-report.ts";
 import { makeSlowWatch } from "./async-jobs-slow.ts";
 import * as live from "./dispatch-deck-live.ts";
 import * as dispatchDeck from "./dispatch-deck.ts";
 import { type GitLineFor, gitStateLine } from "./git-state.ts";
 import * as lifecycle from "./lifecycle-events.ts";
 import * as pendingJobs from "./pending-jobs-signal.ts";
+import { finalizeRequiredOutputs, validateRequiredOutputs } from "./required-outputs.ts";
 import * as sessionAutosave from "./session-autosave.ts";
 import { feedSlowProgress } from "./slow-notice.ts";
 import { registerKeyedChild, unregisterKeyedChild } from "./spawn-kill.ts";
 import { trace, traceWarn } from "./trace.ts";
-import type { DispatchResult } from "./types.ts";
+import type { DispatchResult, RequiredOutputItem, RequiredOutputReask } from "./types.ts";
 
 interface StartBatchInput {
   batchLabel: string;
@@ -38,6 +44,9 @@ interface StartBatchInput {
     role: string;
     /** #1015 — resolved member cwd; the developer/ops member's git-state line runs here. */
     cwd?: string;
+    requiredOutputs?: readonly RequiredOutputItem[];
+    requiredOutputBase?: string | null;
+    reask?: RequiredOutputReask;
     work: (signal: AbortSignal, hooks: WorkHooks) => Promise<DispatchResult>;
   }>;
 }
@@ -114,7 +123,9 @@ async function settleBatch(
     jobs.delete(batchId);
     dispatchDeck.clearBatchEntry(batchId);
     const batchMs = Date.now() - startedAt;
-    const anyFailed = memberResults.some((m) => "failed" in m.result || !m.result.ok);
+    const anyFailed = memberResults.some(
+      (m) => "failed" in m.result || !dispatchReportDone(m.result),
+    );
     // #1389 — every read of a member's `usage` is a read of UNTRUSTED data a
     // child produced, so the whole pre-report block sits in its own try: a
     // getter that throws here must land in the same stand-in path as a report
@@ -174,6 +185,7 @@ export function startBatch(
   pi: ExtensionAPI,
   input: StartBatchInput,
 ): { batchId: string; jobIds: string[] } {
+  for (const member of input.members) validateRequiredOutputs(member.requiredOutputs);
   // An empty batch would never settle (no member completes the orchestrator), so
   // it would hold its pending slot forever. Refuse it up-front.
   if (input.members.length === 0) {
@@ -338,11 +350,21 @@ export function startBatch(
         resolve(m.work(memberAbort.signal, memberHooks)),
       )
         .then(
-          (result) => {
+          async (rawResult) => {
             if (memberState.killedBySetupFailure) return;
+            const result = await finalizeRequiredOutputs(m.requiredOutputs, rawResult, {
+              cwd: m.cwd,
+              base: m.requiredOutputBase,
+              reask: m.reask,
+            });
             // #916 — the settle outcome for the live view (member finished).
-            releaseBatchMember(jobId, memberSlow.stop, "finished", memberState);
-            sessionAutosave.recordOutcome(result.ok);
+            releaseBatchMember(
+              jobId,
+              memberSlow.stop,
+              !dispatchReportDone(result) ? "failed" : "finished",
+              memberState,
+            );
+            sessionAutosave.recordOutcome(dispatchReportDone(result));
             memberResults.push({ jobId, label: m.label, result });
           },
           (err: Error) => {

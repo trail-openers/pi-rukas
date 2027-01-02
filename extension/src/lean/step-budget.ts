@@ -11,10 +11,13 @@
  */
 import { type StepBound, deadlineTrace } from "../lean-step-bound.ts";
 import type { RunningState } from "../progress.ts";
+import { isExplicitReportCut } from "../report-completeness.ts";
 import type { BudgetLimit, StallArms, StallFired, StallOpts } from "../request-stall-policy.ts";
 import { inertWarning, requestStallUnarmed, stallLever } from "../request-stall-policy.ts";
+import { captureRequiredOutputBase } from "../required-output-verification.ts";
+import { validateRequiredOutputs } from "../required-outputs.ts";
 import { traceWarn } from "../trace.ts";
-import type { DispatchResult, DispatchUsage } from "../types.ts";
+import type { DispatchResult, DispatchSpec, DispatchUsage, RequiredOutputItem } from "../types.ts";
 import type { Budget, WorkConfig } from "./config.ts";
 import type { LeanState } from "./state.ts";
 
@@ -80,6 +83,14 @@ export interface DispatchUsageRow {
   stopReason?: string;
   /** Reviewer gate-integrity evidence, independent of the child's verdict. */
   gateIntegrityEvents?: DispatchResult["gateIntegrityEvents"];
+  /** Required-output sections absent or empty in this child's final report. */
+  missingRequiredOutputs?: string[];
+  /** The report was cut off or a harness-derived required output failed. */
+  requiredOutputIncomplete?: boolean;
+  /** The report itself was cut off; this is not a child refusal to deliver. */
+  requiredOutputCutOff?: boolean;
+  /** A harness-derived required output failed verification. */
+  requiredOutputFailed?: boolean;
 }
 
 /**
@@ -256,7 +267,12 @@ export function armBudget(
       ...(tokens > 0 ? { budgetTokens: tokens } : {}),
       ...(stallOpts === undefined
         ? {}
-        : { stall: { ...stallOpts, fire: (b: StallFired) => fire(b as BudgetFired) } }),
+        : {
+            stall: {
+              ...stallOpts,
+              fire: (b: StallFired) => fire(b as BudgetFired),
+            },
+          }),
     },
     fired,
     ...(inert === undefined ? {} : { warning: inert }),
@@ -273,16 +289,81 @@ export function budgetFor(cfg: WorkConfig, state: LeanState): Budget | undefined
  * cost, which is the truth; `ok` is the step's own judgement.
  */
 export function dispatchUsageRow(result: DispatchResult): DispatchUsageRow {
+  const check = result.requiredOutputCheck ?? result.requiredOutputs;
+  const incomplete =
+    check !== undefined &&
+    (check.status !== "complete" ||
+      check.failed.length > 0 ||
+      check.checks?.some((row) => row.verification === "not-verified") === true ||
+      check.verification?.some((row) => row.status === "failed") === true);
+  const missing =
+    check === undefined || isExplicitReportCut(result)
+      ? []
+      : [...new Set([...check.missing, ...check.empty, ...check.failed])];
   return {
     role: result.role,
     ms: result.ms ?? 0,
-    ok: result.ok && result.killCause === undefined && result.errorStop === undefined,
+    ok:
+      result.ok && result.killCause === undefined && result.errorStop === undefined && !incomplete,
     usage: result.usage ?? ZERO_DISPATCH_USAGE,
     ...(typeof result.stopReason === "string" ? { stopReason: result.stopReason } : {}),
     ...(result.gateIntegrityEvents === undefined
       ? {}
       : { gateIntegrityEvents: result.gateIntegrityEvents }),
+    ...(missing.length === 0 ? {} : { missingRequiredOutputs: missing }),
+    ...(incomplete ? { requiredOutputIncomplete: true } : {}),
+    ...(check?.status === "truncated" ? { requiredOutputCutOff: true } : {}),
+    ...(check !== undefined && check.failed.length > 0 ? { requiredOutputFailed: true } : {}),
   };
+}
+
+/** Build the direct child's spec without changing callers that have no declaration. */
+export function directDispatchSpec(
+  role: string,
+  prompt: string,
+  cwd: string,
+  requiredOutputs?: readonly RequiredOutputItem[],
+): DispatchSpec {
+  validateRequiredOutputs(requiredOutputs);
+  const spec: DispatchSpec = {
+    role,
+    prompt,
+    cwd,
+    ...(requiredOutputs === undefined ? {} : { requiredOutputs }),
+  };
+  const base = captureRequiredOutputBase(spec);
+  return { ...spec, ...(base === undefined ? {} : { requiredOutputBase: base }) };
+}
+
+/** The outcome fields a direct step inherits from its child rows. */
+export function requiredOutputVerdictFields(rows: readonly DispatchUsageRow[]): {
+  missingRequiredOutputs?: string[];
+} {
+  const missing = missingRequiredOutputs(rows);
+  return missing.length === 0 ? {} : { missingRequiredOutputs: missing };
+}
+
+/** An incomplete report contract prevents the fold from becoming a delivery. */
+export function requiredOutputFoldBlocked(rows: readonly DispatchUsageRow[]): boolean {
+  return rows.some((row) => row.requiredOutputIncomplete === true);
+}
+
+/** Names a developer report must supply before the direct step can deliver. */
+export function missingRequiredOutputs(rows: readonly DispatchUsageRow[]): string[] {
+  return [...new Set(rows.flatMap((row) => row.missingRequiredOutputs ?? []))];
+}
+
+/** The direct step's fall-through reason for an incomplete report contract. */
+export function requiredOutputFailure(rows: readonly DispatchUsageRow[]): string | undefined {
+  if (rows.some((row) => row.requiredOutputCutOff === true))
+    return "the developer report was cut off before required outputs were delivered";
+  if (rows.some((row) => row.requiredOutputFailed === true))
+    return `required outputs were not verified: ${missingRequiredOutputs(rows).join(", ")}`;
+  const missing = missingRequiredOutputs(rows);
+  if (missing.length > 0) return `required outputs missing or empty: ${missing.join(", ")}`;
+  if (rows.some((row) => row.requiredOutputIncomplete === true))
+    return "required outputs were not verified";
+  return undefined;
 }
 
 /** What a child that reported nothing cost: all zeroes, so the record never reads as "free". */

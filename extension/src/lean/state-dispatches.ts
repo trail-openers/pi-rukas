@@ -132,6 +132,21 @@ export function dispatchesProblem(value: unknown): string | undefined {
       return `outcome dispatches[${String(i)}].stopReason must be a short printable single line`;
     if (!validGateIntegrityEvents(row.gateIntegrityEvents))
       return `outcome dispatches[${String(i)}].gateIntegrityEvents must contain reviewer-ref-mutation records`;
+    if (
+      row.requiredOutputIncomplete !== undefined &&
+      typeof row.requiredOutputIncomplete !== "boolean"
+    )
+      return `outcome dispatches[${String(i)}].requiredOutputIncomplete must be a boolean`;
+    if (row.requiredOutputCutOff !== undefined && typeof row.requiredOutputCutOff !== "boolean")
+      return `outcome dispatches[${String(i)}].requiredOutputCutOff must be a boolean`;
+    if (row.requiredOutputFailed !== undefined && typeof row.requiredOutputFailed !== "boolean")
+      return `outcome dispatches[${String(i)}].requiredOutputFailed must be a boolean`;
+    if (
+      row.missingRequiredOutputs !== undefined &&
+      (!Array.isArray(row.missingRequiredOutputs) ||
+        row.missingRequiredOutputs.some((name) => !isLine(name, 200)))
+    )
+      return `outcome dispatches[${String(i)}].missingRequiredOutputs must be a string[] of names`;
   }
   return undefined;
 }
@@ -147,6 +162,21 @@ export function validatedDispatches(value: unknown): DispatchUsageRow[] {
     if (typeof row.ok !== "boolean" || !isMeasure(row.ms) || !isUsageRow(row.usage)) continue;
     if (row.runId !== undefined && !isRunId(row.runId)) continue;
     if (!validGateIntegrityEvents(row.gateIntegrityEvents)) continue;
+    if (
+      row.requiredOutputIncomplete !== undefined &&
+      typeof row.requiredOutputIncomplete !== "boolean"
+    )
+      continue;
+    if (row.requiredOutputCutOff !== undefined && typeof row.requiredOutputCutOff !== "boolean")
+      continue;
+    if (row.requiredOutputFailed !== undefined && typeof row.requiredOutputFailed !== "boolean")
+      continue;
+    if (
+      row.missingRequiredOutputs !== undefined &&
+      (!Array.isArray(row.missingRequiredOutputs) ||
+        row.missingRequiredOutputs.some((name) => !isLine(name, 200)))
+    )
+      continue;
     const u = row.usage as Record<string, unknown>;
     // Each count is RE-DERIVED from the check rather than cast: `isUsageRow` already proved all six
     // are non-negative safe integers.
@@ -172,7 +202,23 @@ export function validatedDispatches(value: unknown): DispatchUsageRow[] {
       ...(typeof row.stopReason === "string" ? { stopReason: row.stopReason } : {}),
       ...(row.gateIntegrityEvents === undefined
         ? {}
-        : { gateIntegrityEvents: gateIntegrityEventsFromUnknown(row.gateIntegrityEvents) }),
+        : {
+            gateIntegrityEvents: gateIntegrityEventsFromUnknown(row.gateIntegrityEvents),
+          }),
+      ...(typeof row.requiredOutputIncomplete === "boolean"
+        ? { requiredOutputIncomplete: row.requiredOutputIncomplete }
+        : {}),
+      ...(typeof row.requiredOutputCutOff === "boolean"
+        ? { requiredOutputCutOff: row.requiredOutputCutOff }
+        : {}),
+      ...(typeof row.requiredOutputFailed === "boolean"
+        ? { requiredOutputFailed: row.requiredOutputFailed }
+        : {}),
+      ...(Array.isArray(row.missingRequiredOutputs)
+        ? {
+            missingRequiredOutputs: [...row.missingRequiredOutputs] as string[],
+          }
+        : {}),
     });
   }
   return out;

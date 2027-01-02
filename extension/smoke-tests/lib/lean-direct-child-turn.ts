@@ -15,6 +15,8 @@ export interface ChildTurn {
   committed?: ChildWrites;
   /** The child answered without writing anything; a kind is a real reply (`collapsedReply`). */
   emptyAnswer?: boolean | "thinking" | "text";
+  /** A custom final reply for report-contract cases. */
+  text?: string;
   /** The child's final turn's stop reason (`"length"`: cut at its output cap). The reply is silent —
    *  the shape a child cut at its bound leaves to the step: a reply that reads like nothing, no fold run. */
   stopReason?: string;
@@ -63,5 +65,6 @@ export function childReply(
       ...(turn.dies.killCause === undefined ? {} : { killCause: turn.dies.killCause }),
       ...(turn.dies.errorStop === undefined ? {} : { errorStop: turn.dies.errorStop }),
     };
-  return childResult();
+  const result = childResult();
+  return turn.text === undefined ? result : { ...result, text: turn.text };
 }

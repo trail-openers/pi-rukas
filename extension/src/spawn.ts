@@ -41,6 +41,7 @@ import { installExitKillSeam, settleChildExit, startExitWait } from "./spawn-exi
 import { parentEndStdin } from "./spawn-stdin-close.ts";
 
 import * as gi from "./gate-integrity.ts";
+import * as outputSpawn from "./required-output-spawn.ts";
 import { discoverPackageExtensions, extensionForwardArgs } from "./spawn-extension-forward.ts";
 import { createInactivityPoll, stallLever } from "./spawn-inactivity-poll.ts";
 import { InFlightTools, attachStdoutLinePump, createStdoutLineHandler } from "./spawn-inflight.ts";
@@ -96,12 +97,9 @@ export async function spawnSpecialist(
   // a reviewer child's cwd and releases the tree in its own finally. #2019 — the
   // operator-config guard is innermost, inside BOTH holds: a snapshot taken
   // before a queue wait would blame this child for the other's write.
-  return runWithReviewerTree(spec, (s) =>
+  return runWithReviewerTree(outputSpawn.armRequiredOutputSpawn(spec), (s) =>
     withSpawnSlot(() =>
-      withHostSpawnSlot(
-        () => withOperatorConfigGuard(s.role, () => spawnSpecialistInner(s, opts)),
-        opts.signal,
-      ),
+      withHostSpawnSlot(() => outputSpawn.guardSpawn(s, opts, spawnSpecialistInner), opts.signal),
     ),
   );
 }
@@ -496,5 +494,5 @@ async function spawnSpecialistInner(
   runningState.elapsedMs = ms;
   if (result.model && !runningState.model) runningState.model = result.model;
   opts.onProgress?.({ ...runningState, usage: { ...runningState.usage } });
-  return result;
+  return outputSpawn.finalizeSpawnRequiredOutputs(spec, opts, result);
 }

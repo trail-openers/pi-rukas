@@ -145,6 +145,8 @@ export async function runDirectCase(opts: {
    * fixture cannot answer would refuse the base run before the ask was ever submitted.
    */
   setupHook?: string;
+  /** Required final-report labels for the direct developer children. */
+  requiredOutputs?: DispatchSpec["requiredOutputs"];
   /** The ticket reviewers of the direct step; absent, the step buys none. */
   ticketReview?: DirectStepDeps["review"];
   /** Drive `review` through this handler instead of the scripted verdict (a real review step). */
@@ -417,6 +419,7 @@ export async function runDirectCase(opts: {
   const result = await withStubForge(fakeGhDir(ON_SPEC_BODY + (opts.issueProse ?? "")), () =>
     runLean({
       repoRoot: repo.repoRoot,
+      ...(opts.requiredOutputs === undefined ? {} : { requiredOutputs: opts.requiredOutputs }),
       issue: ON_ISSUE,
       handlers,
       seed: {

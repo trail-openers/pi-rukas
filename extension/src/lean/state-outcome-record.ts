@@ -91,4 +91,6 @@ export interface Outcome extends DirectReviewFields, RefusalFields, UnpreparedFi
   shippedVerified?: boolean;
   /** One row per dispatch the step paid for, dead or budget-stopped children included, so the totals a host reads cannot quietly omit the expensive failures. */
   dispatches?: DispatchUsageRow[];
+  /** `direct` only: declared report sections the developer did not deliver. */
+  missingRequiredOutputs?: string[];
 }

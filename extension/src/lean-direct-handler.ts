@@ -51,6 +51,11 @@ import {
   specifyWorktreePath,
 } from "./lean/specify-tree.ts";
 import type { Outcome } from "./lean/state.ts";
+import {
+  finalizeRequiredOutputs,
+  requiredOutputReask,
+  withRequiredOutputContract,
+} from "./required-outputs.ts";
 import { spawnSpecialist } from "./spawn.ts";
 import { traceWarn } from "./trace.ts";
 import type { DispatchSpec } from "./types.ts";
@@ -70,7 +75,10 @@ const MINUTE_MS = 60_000;
 export async function directOutcome(ctx: HandlerCtx, deps: DirectStepDeps): Promise<Outcome> {
   const { repoRoot, issue } = ctx;
   const killed = (): boolean => directKilled(ctx.signal);
-  const killedOutcome = (): Outcome => ({ kind: "fell-through", reason: DIRECT_FELL_KILLED });
+  const killedOutcome = (): Outcome => ({
+    kind: "fell-through",
+    reason: DIRECT_FELL_KILLED,
+  });
   if (killed()) return killedOutcome();
   // The branch the run is ON, derived the way every sibling step derives it: `run.branch` is "" on a
   // fresh run, because no step before `direct` fills it.
@@ -120,6 +128,7 @@ export async function directOutcome(ctx: HandlerCtx, deps: DirectStepDeps): Prom
       exec: deps.exec,
       now: ctx.now,
       signal: ctx.signal,
+      requiredOutputs: ctx.requiredOutputs ?? ctx.run.requiredOutputs,
       run: {
         branch,
         baseSha: ctx.run.baseSha,
@@ -139,8 +148,11 @@ export async function directOutcome(ctx: HandlerCtx, deps: DirectStepDeps): Prom
       kind: "fell-through",
       reason: DIRECT_FELL_KILLED,
       ...(verdict.dispatches === undefined ? {} : { dispatches: verdict.dispatches }),
+      ...(verdict.missingRequiredOutputs === undefined
+        ? {}
+        : { missingRequiredOutputs: verdict.missingRequiredOutputs }),
     };
-  await closeVisit(deps.exec, wt, issue);
+  if (verdict.preserveWork !== true) await closeVisit(deps.exec, wt, issue);
   // Children that could not run are the engine's crash to report, with what was spent on them.
   if (verdict.died !== undefined)
     throw Object.assign(verdict.died, { dispatches: verdict.dispatches });
@@ -152,13 +164,19 @@ export async function directOutcome(ctx: HandlerCtx, deps: DirectStepDeps): Prom
     return {
       // The test runner this run does not have.
       ...(notConfigured
-        ? { kind: "no-runner", reason: noRunnerReason(verdict.reason ?? DIRECT_FELL_EMPTY) }
+        ? {
+            kind: "no-runner",
+            reason: noRunnerReason(verdict.reason ?? DIRECT_FELL_EMPTY),
+          }
         : { kind: "fell-through", reason: verdict.reason }),
       // The fold-arm cause, when a fold arm is why — the handback's reader for it lives in
       // `lean-handback-cause.ts`.
       ...(verdict.fellCause === undefined ? {} : { directFellCause: verdict.fellCause }),
       ...takenBack,
       ...(verdict.dispatches === undefined ? {} : { dispatches: verdict.dispatches }),
+      ...(verdict.missingRequiredOutputs === undefined
+        ? {}
+        : { missingRequiredOutputs: verdict.missingRequiredOutputs }),
       ...(verdict.attempts === undefined ? {} : { attempts: verdict.attempts }),
     };
 
@@ -251,8 +269,9 @@ export function directDeps(headless: boolean, repoRoot: string, ctx: HandlerCtx)
   return {
     exec: (cmd: string, o?: Parameters<BuildExec>[1]) => execp(cmd, o ?? {}),
     ensureTree: (o) => ensureSpecifyWorktreeWithProvision(execp, o),
-    dispatch: (spec: DispatchSpec, o: Parameters<DirectStepDeps["dispatch"]>[1]) =>
-      spawnSpecialist(spec, {
+    dispatch: async (spec: DispatchSpec, o: Parameters<DirectStepDeps["dispatch"]>[1]) => {
+      const prepared = withRequiredOutputContract(spec);
+      const result = await spawnSpecialist(prepared, {
         sessionRepoRoot: repoRoot,
         writeFence: o.writeFence,
         extraArgs: o.extraArgs,
@@ -269,7 +288,18 @@ export function directDeps(headless: boolean, repoRoot: string, ctx: HandlerCtx)
         // tree when the child leads its own group.
         processGroup: true,
         ...leanChildOpts(headless),
-      }),
+      });
+      return finalizeRequiredOutputs(prepared.requiredOutputs, result, {
+        cwd: prepared.cwd,
+        base: prepared.requiredOutputBase,
+        reask: requiredOutputReask(prepared, {
+          writeFence: o.writeFence,
+          childBoundMs: o.childBoundMs,
+          signal: o.signal,
+        }),
+      });
+    },
+    requiredOutputs: ctx.requiredOutputs ?? ctx.run.requiredOutputs,
     buildAttempts: ctx.run.counters.buildAttempts,
     maxBuildAttempts: MAX_BUILD_ATTEMPTS,
     verifyDeps: directVerifyDeps(),

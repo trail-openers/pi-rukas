@@ -229,7 +229,12 @@ export async function runWorkLean(
       ? undefined
       : await (async () => {
           const check = await adoptPrecheck(
-            { repoRoot, issue, baseSha: seed.baseSha, rev: opts.adopt as string },
+            {
+              repoRoot,
+              issue,
+              baseSha: seed.baseSha,
+              rev: opts.adopt as string,
+            },
             adoptCheckDeps(repoRoot, issue),
           );
           if (!check.ok) throw new LeanAdoptRefusal(check.kind, check.message);
@@ -253,6 +258,7 @@ export async function runWorkLean(
       ? {}
       : { budgetMs: flagBudgetMs(opts.timeoutMs) as CycleBudgetMs }),
     ...(opts.signal === undefined ? {} : { signal: opts.signal }),
+    ...(opts.requiredOutputs === undefined ? {} : { requiredOutputs: opts.requiredOutputs }),
     // `--restart` rides the same under-the-lock seam: a finished record is superseded, an
     // unfinished one refuses (`restartSupersedes`). It is ORed LAST, so a record the existing
     // stale rules already drop never reaches the restart judgement. `--adopt` excludes `--restart`

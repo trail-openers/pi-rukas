@@ -289,6 +289,13 @@ export const MARKER_CONTRACTS: readonly MarkerContract[] = [
       "nothing routes on it either way (#1847): absence is the expected state of every lens reply, and presence is ignored. The delivery fact comes from the driver's own read, not from the child.",
   },
   {
+    token: "Required report sections",
+    values: "caller-named top-level `## <name>` headings followed by content",
+    consumer: "required-outputs.ts",
+    onAbsence:
+      "a declared section that is absent or empty makes the dispatch result incomplete and names the item; fenced, indented, quoted, bulleted and table lookalikes do not count",
+  },
+  {
     // Not a child reply: the gap gate writes this section into a filed issue body,
     // and the /work intent gate reads it back from there (#1151).
     token: "Open points",

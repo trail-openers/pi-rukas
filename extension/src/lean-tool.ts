@@ -35,6 +35,7 @@ import { fetchIssueBody } from "./lean/io.ts";
 import { clearStaleLock, judgeLock } from "./lean/lock.ts";
 import { LeanRestartRefusal, restartRefusalFor, restartSupersedes } from "./lean/restart.ts";
 import { verifiedPosition } from "./lean/resume.ts";
+import { type LeanRunOpts, validateRunRequiredOutputs } from "./lean/run-opts.ts";
 import { SPEC_INTAKE_VALUES, type SpecIntake } from "./lean/spec-intake-switch.ts";
 import {
   type LeanRun,
@@ -47,12 +48,13 @@ import {
 import { oneLine } from "./lean/text-fence.ts";
 import { formatIdentity, parseIdentity } from "./process-liveness.ts";
 import { resolveRepoRoot } from "./repo-root.ts";
+import { requiredOutputParams } from "./required-output-schema.ts";
 import { trace } from "./trace.ts";
 
 /** The run seam: `runWorkLean`'s signature, so a test drives the tool without spawning children. */
 export type RunLean = typeof runWorkLean;
 
-export interface LeanToolParams {
+export interface LeanToolParams extends Pick<LeanRunOpts, "requiredOutputs"> {
   issue: number;
   specIntake?: SpecIntake;
   timeoutMinutes?: number;
@@ -86,6 +88,13 @@ function argumentProblem(p: LeanToolParams): string | undefined {
     (!Number.isFinite(p.timeoutMinutes) || p.timeoutMinutes <= 0)
   )
     return "timeoutMinutes needs minutes > 0";
+  if (p.requiredOutputs !== undefined) {
+    try {
+      validateRunRequiredOutputs(p);
+    } catch (err) {
+      return err instanceof Error ? err.message : String(err);
+    }
+  }
   return undefined;
 }
 
@@ -251,6 +260,7 @@ export async function startLeanRun(
     headless,
     ...(p.specIntake === undefined ? {} : { specIntake: p.specIntake }),
     ...(p.timeoutMinutes === undefined ? {} : { timeoutMs: p.timeoutMinutes * MINUTE_MS }),
+    ...(p.requiredOutputs === undefined ? {} : { requiredOutputs: p.requiredOutputs }),
     // A value into THIS run's options, never a `process.env` write: one run's restart must not
     // arm every later run in the same host.
     ...(p.restart === true ? { restart: true } : {}),
@@ -277,7 +287,10 @@ export async function startLeanRun(
       // run landed before the kill reached it.
       work: async (signal) => {
         try {
-          const { summary, result } = await engine(repoRoot, issue, { ...opts, signal });
+          const { summary, result } = await engine(repoRoot, issue, {
+            ...opts,
+            signal,
+          });
           return report(
             true,
             `lean run #${issue}: ${result.state} — ${summary}`,
@@ -292,7 +305,10 @@ export async function startLeanRun(
       },
     }).jobId;
   } catch (err) {
-    return { notice: "jobs-saturated", detail: err instanceof Error ? err.message : String(err) };
+    return {
+      notice: "jobs-saturated",
+      detail: err instanceof Error ? err.message : String(err),
+    };
   }
   running.set(issue, jobId);
   setJobIssues(jobId, [issue]);
@@ -307,7 +323,10 @@ export function registerLeanTool(pi: ExtensionAPI, run: RunLean = runWorkLean): 
     description:
       "Start the lean /work engine for ONE issue — the same engine the /work-lean slash command runs (ready → direct → review, driven by the issue's pi-spec v1 contract). Returns a launch notice at once; the run continues in the background and its outcome (landed, handed-back, not-ready, or crashed) arrives as one [ensemble:async] steer naming the issue. Do not poll .pi/lean-state/ and do not re-call to check progress. Refuses an issue whose lean run is already in progress. Pass restart:true to supersede an issue whose state file records a FINISHED run and start a fresh attempt (what the operator types as /work-lean --restart); against a record that has not finished it answers with a refusal and starts nothing — resume that run by calling without restart. Merge authority is not a parameter: the land step asks three sources at the run's base — the word the headless caller stored on the run record, then .pi/work.json autoMerge, then the project's own prose in root AGENTS.md / CLAUDE.md through the judge.",
     parameters: Type.Object({
-      issue: Type.Integer({ minimum: 1, description: "The issue number. One issue per run." }),
+      issue: Type.Integer({
+        minimum: 1,
+        description: "The issue number. One issue per run.",
+      }),
       specIntake: Type.Optional(
         Type.Union([Type.Literal("require"), Type.Literal("derive")], {
           description:
@@ -327,6 +346,7 @@ export function registerLeanTool(pi: ExtensionAPI, run: RunLean = runWorkLean): 
             "Supersede a FINISHED run's record and start a fresh attempt, as the operator's /work-lean --restart does. Against a run that has not finished it is refused and starts nothing; call again without it to resume that run.",
         }),
       ),
+      ...requiredOutputParams,
     }),
     async execute(_id, raw, _signal, _onUpdate, ctx: ExtensionContext) {
       const p = raw as LeanToolParams;
@@ -335,7 +355,10 @@ export function registerLeanTool(pi: ExtensionAPI, run: RunLean = runWorkLean): 
       if (started.jobId === undefined)
         return {
           content: [
-            { type: "text" as const, text: `start_lean_driver refused: ${started.detail ?? ""}` },
+            {
+              type: "text" as const,
+              text: `start_lean_driver refused: ${started.detail ?? ""}`,
+            },
           ],
           details: { started: false, reason: started.notice },
         };
@@ -347,7 +370,12 @@ export function registerLeanTool(pi: ExtensionAPI, run: RunLean = runWorkLean): 
           },
         ],
         // #1295 — the async-result contract every report-delivering tool keeps.
-        details: { started: true, async: true, jobId: started.jobId, issue: p.issue },
+        details: {
+          started: true,
+          async: true,
+          jobId: started.jobId,
+          issue: p.issue,
+        },
       };
     },
   });

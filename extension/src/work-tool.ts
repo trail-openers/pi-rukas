@@ -64,6 +64,7 @@ import { type LeanToolParams, type RunLean, startLeanRun } from "./lean-tool.ts"
 import { classicFlagRefusal } from "./lean/classic-flags.ts";
 import { armPmMode } from "./pm-mode.ts";
 import { resolveRepoRoot } from "./repo-root.ts";
+import { requiredOutputParams } from "./required-output-schema.ts";
 import { trace } from "./trace.ts";
 
 /**
@@ -131,6 +132,7 @@ export function registerWorkTools(pi: ExtensionAPI) {
             "Supersede a FINISHED run's record and start a fresh attempt, as the operator's --restart does. Against a run that has not finished it is refused and starts nothing; call again without it to resume that run.",
         }),
       ),
+      ...requiredOutputParams,
     }),
     async execute(_id, raw, _signal, _onUpdate, ctx: ExtensionContext) {
       const p = raw as LeanToolParams & Record<string, unknown>;
@@ -183,6 +185,7 @@ export function registerWorkTools(pi: ExtensionAPI) {
           issue: p.issue,
           specIntake: p.specIntake,
           timeoutMinutes: p.timeoutMinutes,
+          ...(p.requiredOutputs === undefined ? {} : { requiredOutputs: p.requiredOutputs }),
           // A value into this run's options; nothing here writes the environment.
           restart: p.restart,
         },
@@ -193,7 +196,12 @@ export function registerWorkTools(pi: ExtensionAPI) {
       );
       if (started.jobId === undefined)
         return {
-          content: [{ type: "text", text: `start_work_driver refused: ${started.detail ?? ""}` }],
+          content: [
+            {
+              type: "text",
+              text: `start_work_driver refused: ${started.detail ?? ""}`,
+            },
+          ],
           details: { started: false, reason: started.notice },
         };
       trace(`start_work_driver → job ${started.jobId} for #${p.issue}`);
@@ -247,7 +255,10 @@ export function registerWorkTools(pi: ExtensionAPI) {
       } catch (err) {
         return {
           content: [
-            { type: "text", text: `Could not load /${params.name}: ${(err as Error).message}` },
+            {
+              type: "text",
+              text: `Could not load /${params.name}: ${(err as Error).message}`,
+            },
           ],
           details: { loaded: false, name: params.name, chars: 0 },
         };

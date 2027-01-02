@@ -63,6 +63,7 @@ import { ROLES, type RoleName } from "./roles.ts";
 import { type OneShotChildExit, oneShotFailureDetail } from "./rpc-oneshot-child.ts";
 import { groupSpawnOpts, killProcessTree, leadsProcessGroup, registerChild } from "./spawn-kill.ts";
 import { withOperatorConfigGuard } from "./spawn-operator-config.ts";
+import { attachAbortKill } from "./spawn-supervision.ts";
 import { attachStdinErrorGuard } from "./stdin-guard.ts";
 import { trace, traceWarn } from "./trace.ts";
 import type { DispatchUsage } from "./types.ts";
@@ -90,6 +91,9 @@ export type ContinuationFailure =
   | "unverified-role"
   | "spawn-failed"
   | "timeout"
+  | "aborted"
+  | "exit"
+  | "error"
   | "refusal-loop"
   | "no-answer";
 
@@ -135,15 +139,15 @@ export type DeveloperContinuationFn = (args: {
   role: string;
   /** The tree the resumed child starts in: the one the first child worked in. */
   cwd: string;
-  /** The fence the first child ran behind — passed here, not re-derived, so a continuation cannot
-   *  be handed a wider one than the dispatch it resumes. */
-  writeFence: WriteFence;
+  /** The fence the first child ran behind, when it had one; never a wider one. */
+  writeFence?: WriteFence;
   boundMs: number;
   prompt: string;
   /** The run's permission stamp, threaded from the caller that owns the run's mode (see
    *  `leanChildOpts`). Absent means no stamp, which is what an interactive run carries and what a
    *  harness with no mode to speak of gets; it is never inferred from the environment here. */
   workCycleTrust?: boolean;
+  signal?: AbortSignal;
 }) => Promise<ContinuationOutcome>;
 
 /** The continuation child's argv: the developer's own role, system prompt and tool roster, on the
@@ -183,7 +187,10 @@ export function continuationChildArgs(args: {
  *  configured like the child it continues. The temp DIRECTORY travels with the file because the
  *  caller owns its removal. The role is not a parameter: the gate in `spawnDeveloperContinuationChild`
  *  admits exactly {@link FIXER_ROLE}, which is also what narrows the roster lookup below. */
-async function writeRolePromptFileFor(): Promise<{ dir: string; promptFile: string }> {
+async function writeRolePromptFileFor(): Promise<{
+  dir: string;
+  promptFile: string;
+}> {
   const roleDef: (typeof ROLES)[RoleName] = ROLES[FIXER_ROLE];
   const fs = await import("node:fs/promises");
   const os = await import("node:os");
@@ -216,17 +223,19 @@ export async function spawnDeveloperContinuationChild(
     transcriptPath: string;
     role: string;
     cwd: string;
-    writeFence: WriteFence;
+    writeFence?: WriteFence;
     boundMs: number;
     prompt: string;
     /** See `DeveloperContinuationFn.workCycleTrust`. */
     workCycleTrust?: boolean;
+    signal?: AbortSignal;
   },
   // The one outside-world call the child needs, injected for the same reason every other one is: a
   // case asserts what the resumed child was HANDED (its argv, its env, its fence) and answers it with
   // a canned rpc stream, without a model, a token, or a real process.
   deps: { spawn?: typeof spawn } = {},
 ): Promise<ContinuationOutcome> {
+  if (args.signal?.aborted === true) return { ok: false, reason: "aborted" };
   // Absent or unreadable, and the session holds nothing to continue: the caller's answer is today's
   // outcome, not a fresh child started in ignorance of what the first one read.
   if (!existsSync(args.transcriptPath)) return { ok: false, reason: "no-session" };
@@ -297,10 +306,11 @@ async function runContinuationChild(
   args: {
     role: string;
     cwd: string;
-    writeFence: WriteFence;
+    writeFence?: WriteFence;
     boundMs: number;
     prompt: string;
     workCycleTrust?: boolean;
+    signal?: AbortSignal;
   },
   childTmp: string,
   deps: { spawn?: typeof spawn },
@@ -312,11 +322,17 @@ async function runContinuationChild(
   childEnv.PI_ENSEMBLE_CHILD_TMP = childTmp;
   childEnv.PI_ENSEMBLE_REFUSAL_LOOP_TMP = refusalLoopTmpRoot();
 
-  // The fence the first child ran behind, re-applied: the env names the root, the repo and the
-  // scratch the child-guards companion judges every write against.
-  childEnv.PI_ENSEMBLE_WRITE_ROOT = args.writeFence.root;
-  childEnv.PI_ENSEMBLE_WRITE_REPO = args.writeFence.repo;
-  childEnv.PI_ENSEMBLE_WRITE_SCRATCH = args.writeFence.scratch;
+  // Re-apply the first child's fence when it had one; an unfenced original
+  // must not inherit a fence from the parent process.
+  if (args.writeFence !== undefined) {
+    childEnv.PI_ENSEMBLE_WRITE_ROOT = args.writeFence.root;
+    childEnv.PI_ENSEMBLE_WRITE_REPO = args.writeFence.repo;
+    childEnv.PI_ENSEMBLE_WRITE_SCRATCH = args.writeFence.scratch;
+  } else {
+    Reflect.deleteProperty(childEnv, "PI_ENSEMBLE_WRITE_ROOT");
+    Reflect.deleteProperty(childEnv, "PI_ENSEMBLE_WRITE_REPO");
+    Reflect.deleteProperty(childEnv, "PI_ENSEMBLE_WRITE_SCRATCH");
+  }
   // The kill bound, named in the child's own environment beside the fence. The continuation has no
   // supervisor of its own — no `spawn-child-bound.ts`, no steer, no grace phase — so the value that
   // decides when its group is killed would otherwise exist only inside this closure, invisible to
@@ -342,7 +358,8 @@ async function runContinuationChild(
     Reflect.deleteProperty(childEnv, "PI_ENSEMBLE_PERM_SOCKET");
   }
   scrubGitLocation(childEnv);
-  Object.assign(childEnv, importEnv(args.writeFence.root, childEnv));
+  if (args.writeFence !== undefined)
+    Object.assign(childEnv, importEnv(args.writeFence.root, childEnv));
   // Same non-interactive git pins the spawn path stacks — a continuation child that reached a
   // credential prompt or an editor would wait for a TTY it does not have.
   childEnv.GIT_EDITOR = "true";
@@ -378,7 +395,10 @@ async function runContinuationChild(
     let done = false;
     let timer: ReturnType<typeof setTimeout>;
     return new Promise<{ timedOut: boolean; spawnError?: string }>((resolve) => {
-      const finish = (r: { timedOut: boolean; spawnError?: string }): void => {
+      const finish = (r: {
+        timedOut: boolean;
+        spawnError?: string;
+      }): void => {
         if (done) return;
         done = true;
         clearTimeout(timer);
@@ -403,7 +423,14 @@ async function runContinuationChild(
       );
     });
   };
-  const run = await runOneShotChildWithRefusalLoop(child, args.prompt, settle, childTmp);
+  let aborted = false;
+  const detachAbort = attachAbortKill(child, args.signal, () => {
+    aborted = true;
+  });
+  const run = await runOneShotChildWithRefusalLoop(child, args.prompt, settle, childTmp).finally(
+    detachAbort,
+  );
+  if (aborted) return { ok: false, reason: "aborted", ...detailFields(run) };
   if (run.refusalLoopEvidence !== undefined) {
     trace(
       `${CONTINUATION_SOURCE_TAG}: refusal-loop stopped the child (${String(run.refusalLoopEvidence.count)} refused ${run.refusalLoopEvidence.tool} calls)`,
@@ -427,7 +454,11 @@ async function runContinuationChild(
   }
   const text = continuationReplyText(run.rawStdout);
   if (text === "") {
-    const failure = { ok: false as const, reason: "no-answer" as const, ...detailFields(run) };
+    const failure = {
+      ok: false as const,
+      reason: "no-answer" as const,
+      ...detailFields(run),
+    };
     trace(`${CONTINUATION_SOURCE_TAG}: the child answered nothing${oneShotFailureDetail(failure)}`);
     return failure;
   }
@@ -436,6 +467,11 @@ async function runContinuationChild(
   // step's row tells the truth even though the one-shot flag means it is never
   // asked again.
   const final = lastAgentEndFinalTurn(run.rawStdout);
+  if (final.stopReason === "error") return { ok: false, reason: "error", ...detailFields(run) };
+  if (final.stopReason === "aborted") return { ok: false, reason: "aborted", ...detailFields(run) };
+  const exit = run.exit;
+  if (exit === undefined || exit.exitCode !== 0 || exit.signal !== undefined)
+    return { ok: false, reason: "exit", ...detailFields(run) };
   return {
     ok: true,
     text,

@@ -66,8 +66,8 @@ try {
   check(tool.name === "start_lean_driver", "registers start_lean_driver");
   const props = Object.keys(tool.parameters.properties ?? {});
   check(
-    props.join(",") === "issue,specIntake,timeoutMinutes,restart",
-    `takes issue, specIntake, timeoutMinutes, restart (${props})`,
+    props.join(",") === "issue,specIntake,timeoutMinutes,restart,requiredOutputs",
+    `takes issue, specIntake, timeoutMinutes, restart, requiredOutputs (${props})`,
   );
   check(
     !props.some((p) => /merge|protected|grant/i.test(p)),

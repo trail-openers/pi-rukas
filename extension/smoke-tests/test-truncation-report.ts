@@ -25,6 +25,7 @@ import {
   looksLikeCompletion,
 } from "../src/async-jobs-report.ts";
 import type { DispatchResult } from "../src/types.ts";
+import { finalizeRequiredOutputs } from "../src/required-outputs.ts";
 
 let exit = 0;
 function assert(cond: boolean, msg: string) {
@@ -160,7 +161,10 @@ const result = (over: Partial<DispatchResult> & { turns?: number }): DispatchRes
 
   const errored = result({
     ok: false,
-    errorStop: { reason: "error", message: "Provider request error: terminated" },
+    errorStop: {
+      reason: "error",
+      message: "Provider request error: terminated",
+    },
     text: "Now editing the file.",
     turns: 200,
   });
@@ -202,7 +206,12 @@ const result = (over: Partial<DispatchResult> & { turns?: number }): DispatchRes
 
   // Non-developer roles: the line is about developer completions, not every
   // successful job.
-  for (const role of ["explore", "ops", "code-review-specialist", "adversarial-developer"] as const) {
+  for (const role of [
+    "explore",
+    "ops",
+    "code-review-specialist",
+    "adversarial-developer",
+  ] as const) {
     const r = result({ role, text: "Task complete", turns: 5 });
     assert(
       !formatSingleReport(`j-${role}`, role, r).includes("Hand-managed work"),
@@ -212,7 +221,12 @@ const result = (over: Partial<DispatchResult> & { turns?: number }): DispatchRes
 
   // Killed developers (every killCause the taxonomy has) are not completions.
   for (const cause of ["timeout", "inactivity", "abort", "loop", "token-budget"] as const) {
-    const killed = result({ ok: false, killCause: cause, text: "Now editing.", turns: 50 });
+    const killed = result({
+      ok: false,
+      killCause: cause,
+      text: "Now editing.",
+      turns: 50,
+    });
     assert(
       !formatSingleReport(`jk-${cause}`, "developer", killed).includes("Hand-managed work"),
       `a developer killed (${cause}) does NOT get the gate line`,
@@ -222,7 +236,10 @@ const result = (over: Partial<DispatchResult> & { turns?: number }): DispatchRes
   // A provider errorStop (FAILED-PROVIDER-ERROR) is not a completion either.
   const errored = result({
     ok: false,
-    errorStop: { reason: "error", message: "Provider request error: terminated" },
+    errorStop: {
+      reason: "error",
+      message: "Provider request error: terminated",
+    },
     text: "Now editing.",
     turns: 50,
   });
@@ -236,7 +253,10 @@ const result = (over: Partial<DispatchResult> & { turns?: number }): DispatchRes
   // finished. Keying on result.ok would emit the gate line here.
   const rateLimited = result({
     ok: true,
-    errorStop: { reason: "error", message: "Server requested 59s retry delay (max: 10s). 429 status code (no body)" },
+    errorStop: {
+      reason: "error",
+      message: "Server requested 59s retry delay (max: 10s). 429 status code (no body)",
+    },
     text: "",
     turns: 1,
   });
@@ -264,7 +284,10 @@ const result = (over: Partial<DispatchResult> & { turns?: number }): DispatchRes
     "a finished developer with a truncation-shaped tail gets the prefixed gate line",
   );
 
-  const cleanDone = result({ text: "Task complete: prefixed-gate fixture", turns: 12 });
+  const cleanDone = result({
+    text: "Task complete: prefixed-gate fixture",
+    turns: 12,
+  });
   const cleanReport = formatSingleReport("j911d", "developer", cleanDone);
   assert(
     cleanReport.includes("---\nHand-managed work gets the same gates as /work"),
@@ -273,6 +296,64 @@ const result = (over: Partial<DispatchResult> & { turns?: number }): DispatchRes
   assert(
     !cleanReport.includes("First verify the on-disk state"),
     "...and the truncation caveat stays out of the clean report",
+  );
+}
+
+// ------------------------------------------------ required report sections
+
+{
+  const declaration = ["Gate table"] as const;
+  const missing = await finalizeRequiredOutputs(
+    declaration,
+    result({ text: "Task complete\n\n## Other\ncontent", turns: 4 }),
+  );
+  const single = formatSingleReport("required-missing", "developer", missing);
+  assert(
+    single.includes("REQUIRED OUTPUTS: complete report, missing or empty"),
+    "a complete report with a missing item is named separately from truncation",
+  );
+  assert(single.includes("Gate table"), "the single report names the missing declared item");
+  const batch = formatBatchReport({
+    batchId: "required-batch",
+    startedAt: Date.now(),
+    members: [{ jobId: "required-missing", label: "developer", result: missing }],
+  });
+  assert(
+    batch.includes("Gate table") && batch.includes("missing or empty"),
+    "the batch report carries the same missing-item result",
+  );
+
+  const complete = await finalizeRequiredOutputs(
+    declaration,
+    result({ text: "Task complete\n\n## Gate table\npassed", turns: 4 }),
+  );
+  assert(
+    formatSingleReport("required-complete", "developer", complete).includes(
+      "REQUIRED OUTPUTS: complete",
+    ),
+    "a report with every declared heading is a plain success",
+  );
+  assert(
+    formatBatchReport({
+      batchId: "required-complete",
+      startedAt: Date.now(),
+      members: [{ jobId: "required-complete", label: "developer", result: complete }],
+    }).includes("REQUIRED OUTPUTS: complete"),
+    "the batch complete case is also plain success",
+  );
+
+  const cut = await finalizeRequiredOutputs(
+    declaration,
+    result({ text: "Now editing", turns: 100 }),
+  );
+  const cutReport = formatSingleReport("required-cut", "developer", cut);
+  assert(
+    cutReport.includes("REQUIRED OUTPUTS: cut off"),
+    "a cut-off report is distinguishable from a complete missing report",
+  );
+  assert(
+    !cutReport.includes("complete report, missing or empty"),
+    "the cut-off case does not claim a complete report",
   );
 }
 
