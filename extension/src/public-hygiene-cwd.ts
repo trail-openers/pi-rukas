@@ -23,8 +23,10 @@
  * publishing, or fails on a directory that does not exist and reports an
  * unreadable push for a command that was perfectly readable. With the reset the
  * first push resolves to `one` and the second to `two`, which is what git itself
- * does with them. `cd` is the deliberate exception: it is the shell moving the
- * rest of the chain, so a `cd` carries forward until a later `cd` replaces it.
+ * does with them. `cd` is the deliberate exception for the push scan: it is the
+ * shell moving the rest of the chain, so a `cd` carries forward until a later
+ * `cd` replaces it. The publish scan additionally follows `pushd` for body-file
+ * reads without moving the push scan's directory.
  *
  * ## `-C` is git's SECOND global too, and `--git-dir`/`--work-tree` are refused
  *
@@ -121,14 +123,16 @@ export function pushGitCwd(toolCwdValue: string, command: string): string {
  * cannot represent, so the per-segment list is the primitive; `pushGitCwd`
  * selects its last push, or its last segment when the command has no push.
  */
-export function segmentCwds(toolCwdValue: string, command: string): string[] {
+export function segmentCwds(toolCwdValue: string, command: string, forPublish = false): string[] {
   const dirs: string[] = [];
   // The directory a `cd` established, carried forward as a shell carries it;
-  // undefined until the first `cd` of the chain.
+  // undefined until the first `cd` of the chain. The publish scan also opts in
+  // to `pushd`; push callers leave `forPublish` false to keep their directory.
   let fromCd: string | undefined;
   for (const argv of publishCommandLines(command, true)) {
-    // Each segment begins where the shell begins it: at the tool cwd, unless a
-    // `cd` moved it. A `git -C` from an earlier segment does not come along.
+    const builtin = path.basename(argv[0] ?? "");
+    // Each segment begins where the shell begins it: at the tool cwd, unless
+    // the shell moved it. A `git -C` from an earlier segment does not come along.
     let dir = fromCd ?? toolCwdValue;
     // Wrapper- and assignment-stripped, the way every publish reader sees the
     // command: `env FOO=1 git -C <wt> push` and `FOO=bar git -C <wt> push` move
@@ -139,11 +143,15 @@ export function segmentCwds(toolCwdValue: string, command: string): string[] {
       // operand — plus the `--git-dir`/`--work-tree` pair this guard refuses
       // rather than resolves.
       const walk = walkGitGlobals(argv);
-      const isPush = gitVerbAt(argv)?.verb === PUSH_VERB;
+      const verb = gitVerbAt(argv)?.verb;
+      const isPush = verb === PUSH_VERB;
+      const isCommit = forPublish && verb === "commit";
       // A refused global on a non-push segment must not move the directory used
       // for an earlier push's scan. In particular, a later stash with `-C` and
-      // `--git-dir` is not a reason to read a different repository.
-      if (walk.dir !== undefined && walk.dir !== "" && (!walk.refused || isPush)) {
+      // `--git-dir` is not a reason to read a different repository. A commit is
+      // the exception: its `-C` still locates the message file even when
+      // `--git-dir`/`--work-tree` is present.
+      if (walk.dir !== undefined && walk.dir !== "" && (!walk.refused || isPush || isCommit)) {
         dir = path.resolve(dir, walk.dir);
       }
       if (walk.refused && isPush) {
@@ -152,9 +160,10 @@ export function segmentCwds(toolCwdValue: string, command: string): string[] {
     } else if (
       !isEnvPayloadLine(argv) &&
       argv.length >= 2 &&
-      path.basename(argv[0] ?? "") === "cd"
+      (builtin === "cd" || (forPublish && builtin === "pushd"))
     ) {
       // `cd <dir> && …` — a shell prefix that moves the rest of the chain.
+      // The publish scan also follows `pushd <dir> && …` for its body reads.
       const target = argv[1] ?? "";
       if (target !== "" && !target.startsWith("-")) {
         dir = path.resolve(dir, target);

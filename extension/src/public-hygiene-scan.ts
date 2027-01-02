@@ -154,7 +154,7 @@ export function scanPublishSurfaces(command: string, cwd: string, startDir?: str
   // that way can be missing the very flag that names the publish.
   const substitutes = containsShellExpansion(command);
   const words = publishCommandLines(command);
-  const dirs = startDir === undefined ? [] : segmentCwds(startDir, command);
+  const dirs = startDir === undefined ? [] : segmentCwds(startDir, command, true);
   const places = new Set(startDir === undefined ? [] : [startDir, cwd, ...dirs]);
   const scanArgv = (argv: string[], own: string): void => {
     for (const dir of new Set([own, ...places])) {
@@ -198,7 +198,7 @@ export function scanPublishSurfaces(command: string, cwd: string, startDir?: str
     // write guard refuses the identical shape).
     const nested = shellBody(argv);
     if (nested !== undefined) {
-      const inside = startDir === undefined ? [] : segmentCwds(dir, nested);
+      const inside = startDir === undefined ? [] : segmentCwds(dir, nested, true);
       for (const place of inside) places.add(place);
       for (const [nth, inner] of publishCommandLines(nested).entries()) {
         scanArgv(inner, inside[nth] ?? dir);
