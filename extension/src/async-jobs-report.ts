@@ -414,7 +414,7 @@ export function formatSingleReport(
   const failureCause = hasDispatchFailureCause(result);
   const emptyCause =
     isEmptyDispatchResult(result) || failureCause
-      ? dispatchEmptyBody(result, failureCause)
+      ? dispatchEmptyBody(result, failureCause && !result.text?.trim())
       : undefined;
   const refusalBody = refusalLoopBody(result);
   let body = refusalBody

@@ -89,7 +89,7 @@ export function formatBatchReport(input: BatchReportInput): string {
     const failureCause = hasDispatchFailureCause(result);
     const emptyCause =
       isEmptyDispatchResult(result) || failureCause
-        ? dispatchEmptyBody(result, failureCause)
+        ? dispatchEmptyBody(result, failureCause && !result.text?.trim())
         : undefined;
     const refusalBody = refusalLoopBody(result);
     const body = bodyPrefix

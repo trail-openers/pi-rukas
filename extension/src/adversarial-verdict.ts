@@ -314,8 +314,6 @@ export function synthesizeResult(i: SynthesizeInput): DispatchResult {
     toolUses: [],
     ms: i.ms,
     exitCode: null,
-    started: true,
-    terminal: { kind: "none" },
     usage: i.usage,
     model: i.model,
     transcriptPath: i.transcriptPath,

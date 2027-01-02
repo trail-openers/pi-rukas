@@ -65,10 +65,15 @@ const DEADLINE_MS = handoffAllowanceMs() + 20 * MIN;
 /** The stop line of the review: the handoff allowance plus the review's reserve. */
 const STOP_MS = handoffAllowanceMs() + REVIEW_DEADLINE_RESERVE_MS;
 /** A direct step whose first child took 40 minutes and whose finisher took one. */
+const CHILD_FACTS = {
+  cause: "output",
+  started: true,
+  terminal: { kind: "status", code: 0 },
+} as const;
 const ONE_MINUTE_CHILD = [
-  { role: "developer", ms: 40 * MIN, ok: true, usage: {} },
-  { role: "developer", ms: MIN, ok: true, usage: {} },
-  { role: "proof-reviewer", ms: 90 * MIN, ok: true, usage: {} },
+  { role: "developer", ms: 40 * MIN, ok: true, usage: {}, ...CHILD_FACTS },
+  { role: "developer", ms: MIN, ok: true, usage: {}, ...CHILD_FACTS },
+  { role: "proof-reviewer", ms: 90 * MIN, ok: true, usage: {}, ...CHILD_FACTS },
 ];
 
 interface Row {
