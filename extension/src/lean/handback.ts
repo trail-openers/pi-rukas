@@ -94,12 +94,13 @@ export function neededFromLog(
   const ready = readyFromLog(steps);
   const ciRed = newestReason(steps, "ci", "red");
   const reason =
+    // A decided land refusal is the run's own final cause, even when an earlier round was red.
+    landHeldCause(steps, newestDecidedWorkStep(steps)) ??
     // A base conflict is the restart instruction, not a reason to discard the route's summary.
     (ciRed !== undefined && isBaseConflictReason(ciRed) ? ciRed : undefined) ??
     // A run of the `attempts` mode ends on its verdict, whatever step ended it.
     (ready === undefined ? undefined : readyLines(ready).join("\n")) ??
     directReviewCause(steps, onOrigin, opts) ??
-    landHeldCause(steps, newestDecidedWorkStep(steps)) ??
     endedBy(steps) ??
     // After `endedBy`: an unprepared run's `no-runner` line stays the wording `test-lean-unprepared-run.ts` pins.
     // The fall-through's reason with its fold cause appended when one was recorded — before these

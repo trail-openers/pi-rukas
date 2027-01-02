@@ -15,7 +15,7 @@
  * is a row at the bar that the fix itself introduced, which the step discloses and returns on.
  */
 import { leanDirectLandEnabled } from "./lean-direct-land-switch.ts";
-import { directLandRefusal, landableHead } from "./lean-direct-land.ts";
+import { directLandRefusal } from "./lean-direct-land.ts";
 import type { LandDeps } from "./lean/land-deps.ts";
 import type { Outcome, Step } from "./lean/state.ts";
 
@@ -55,15 +55,13 @@ export async function heldForReview(
 }
 
 /**
- * What the handback comment says when `land` refused: its own reason, led by the review's when no completed
- * review covers the head and the reason does not say so. A run without the grant is told both facts: each
- * needs its own action. `undefined` for every other ending.
+ * What the handback comment says when `land` refused: the step's own reason, without rewriting or
+ * prepending another step's cause. `undefined` for every other ending or when the refusal has no text.
  */
-export function landHeldCause(steps: Step[], newest: Step | undefined): string | undefined {
+export function landHeldCause(_steps: Step[], newest: Step | undefined): string | undefined {
   if (newest?.state !== "land" || newest.outcome?.kind !== "refused") return undefined;
-  const head = landableHead(steps);
-  const why = head === undefined ? undefined : landReviewRefusal(steps, head);
-  if (why === undefined) return newest.outcome.reason;
-  const { draft, reason } = newest.outcome;
-  return draft === true ? reason : `${why}; ${reason}`;
+  for (const reason of [newest.outcome.reason, newest.outcome.message]) {
+    if (typeof reason === "string" && reason.trim() !== "") return reason;
+  }
+  return undefined;
 }

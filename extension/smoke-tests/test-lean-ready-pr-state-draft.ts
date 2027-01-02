@@ -15,13 +15,20 @@ for (const [name, patch] of [
   ["a PR that still reads as a draft", { row: { isDraft: true } }],
 ] as [string, Record<string, unknown>][]) {
   const r = await direct({ patch });
+  const comment = r.forge.comments.at(-1) ?? "";
+  const land = r.got.run.steps.find(
+    (step) => step.state === "land" && step.outcome?.kind === "refused",
+  );
+  const landReason = land?.outcome?.reason;
+  const commentMatches =
+    landReason === undefined ? DRAFT_WORDS.test(comment) : comment.includes(landReason);
   assert(
     /review:done ci:/.test(r.got.walk) &&
       r.got.code === 10 &&
       r.got.issue.prState === "draft" &&
       r.got.issue.cap === undefined &&
-      DRAFT_WORDS.test(r.forge.comments.at(-1) ?? ""),
-    `${name}: draft, no cap, and the comment says so (${seen(r)})`,
+      commentMatches,
+    `${name}: draft, no cap, and the comment names the cause (${seen(r)})`,
   );
 }
 

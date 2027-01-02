@@ -56,6 +56,8 @@ export const FAILURE_KINDS = [
   /** `work-lean` only: the direct attempt kept nothing, so the run handed back (exit 10). `message` is the
    *  step's own reason. */
   "direct-empty",
+  /** `work-lean` only: the `land` step refused the merge. `message` is that step's own reason. */
+  "land-refused",
   /**
    * `work-lean --continue-pr` only: the entry path found no OPEN pull request to adopt — no forge
    * adapter, an unreadable forge, or no open PR on the issue's branch. Additive word; the operation
