@@ -13,7 +13,6 @@ export interface SpawnTempResources {
   child?: ChildProcess;
   killed?: () => boolean;
   settled?: boolean;
-  reapFailed?: boolean;
   permissions?: {
     broker?: { stop(): void };
     stopForgeBroker(): void;
@@ -37,20 +36,11 @@ export async function withSpawnTempDir<T>(
   try {
     return await run(resources);
   } finally {
-    const reapChild = async (): Promise<boolean> => {
-      if (resources.reapFailed === true) return false;
+    const reapChild = async (): Promise<void> => {
       const child = resources.child;
-      if (child === undefined || resources.settled === true) return true;
+      if (child === undefined || resources.settled === true) return;
       killProcessTree(child);
-      let reaped = true;
-      await settleChildExit(
-        child,
-        startExitWait(child, resources.killed ?? (() => true)),
-        (result) => {
-          reaped = result;
-        },
-      );
-      return reaped;
+      await settleChildExit(child, startExitWait(child, resources.killed ?? (() => true)));
     };
     await cleanupSpawn(tmpDir, role, resources.permissions, reapChild, rm);
   }

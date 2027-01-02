@@ -39,8 +39,8 @@
  * caller must not return while the group still lives (spawn's teardown before
  * it deletes the child's scratch dir) it awaits `reapProcessGroup` instead: it
  * waits for the group to be gone, and past that window only for a group
- * membership nobody alive can join, where it warns by name and returns false
- * so the caller can preserve the child's scratch tree.
+ * membership nobody alive can join, where it warns by name and lets the caller
+ * clean up anyway.
  *
  * Normal exit is untouched: nothing here runs unless a kill was requested.
  */
@@ -372,8 +372,9 @@ async function reapSession(pid: number): Promise<boolean> {
  * SIGKILL is uncatchable, so a group that answers to a signal 0 that far past
  * the arm is only answerable by a membership no live process may join — the
  * zombie or stopped members a `ps -eo stat` probe shows, for which waiting
- * further would never end. A `false` warns by name; the caller must not delete
- * a live child's scratch tree.
+ * further would never end. A `false` warns by name, and the caller deletes its
+ * scratch dir anyway: a directory is never the reason a group outlived its
+ * child.
  */
 export async function reapProcessGroup(child: ChildProcess): Promise<boolean> {
   if (!isGroupChild(child)) return false;
@@ -402,7 +403,7 @@ export async function reapProcessGroup(child: ChildProcess): Promise<boolean> {
   const sessionGone = await reapSession(pid);
   if (groupAlive(pid) || !sessionGone) {
     traceWarn(
-      `spawn-kill: process group or session of child ${pid} survived SIGKILL — recorded and left behind; scratch cleanup must be withheld`,
+      `spawn-kill: process group or session of child ${pid} survived SIGKILL — recorded and left behind; its scratch directory is deleted anyway`,
     );
     return false;
   }

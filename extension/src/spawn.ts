@@ -420,9 +420,7 @@ async function spawnSpecialistInner(
     // #3074 — the settle REAPS the child's process group (SIGTERM then SIGKILL,
     // awaited) whenever it leads one — the orphan incident was a review that
     // deleted its scratch dir while the tree it started ran on (settleChildExit).
-    [exitCode] = await settleChildExit(child, exitWait, (reaped) => {
-      resources.reapFailed = !reaped;
-    });
+    [exitCode] = await settleChildExit(child, exitWait);
     resources.settled = true;
   } finally {
     stopWallClockBackstop();

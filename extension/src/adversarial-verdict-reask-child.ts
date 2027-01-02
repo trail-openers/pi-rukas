@@ -35,6 +35,7 @@ import {
   childScratchHint,
   cleanupSpawn,
   removeSpawnTempDir,
+  spawnTempRoot,
 } from "./child-scratch.ts";
 import { gateIntegrityFields, gateIntegrityStdio } from "./gate-integrity.ts";
 import { scrubGitLocation } from "./git-env.ts";
@@ -267,8 +268,8 @@ export async function spawnVerdictReaskChild(args: {
       trace(`${VERDICT_REASK_SOURCE_TAG}: prompt file could not be prepared (${reason})`);
       return { ok: false, reason: "spawn-failed" };
     } finally {
-      // Reap before removing the prompt/scratch tree. A failed reap preserves
-      // the tree and reports both paths instead of deleting under a live child.
+      // Reap before removing the prompt/scratch tree. A reaping failure is
+      // reported, and cleanup still attempts removal.
       if (promptDir !== undefined) {
         await cleanupSpawn(promptDir, args.role, undefined, reap);
       }
@@ -427,7 +428,7 @@ export async function writeReaskPromptFile(
   join: (...parts: string[]) => string,
 ): Promise<{ dir: string; promptFile: string }> {
   const fs = await import("node:fs/promises");
-  const tmpDir = await fs.mkdtemp(join(tmpRoot, "pi-rukas-reask-"));
+  const tmpDir = await fs.mkdtemp(join(spawnTempRoot(tmpRoot), "pi-rukas-reask-"));
   try {
     await fs.chmod(tmpDir, 0o700);
     const promptFile = join(tmpDir, `${role}.md`);

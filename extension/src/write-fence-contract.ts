@@ -104,9 +104,11 @@ export function writeFenceChildEnv(fence: WriteFence | undefined): Record<string
  * output and its runner's scratch landed in the SHARED root — which the deletion
  * rule (#2200) refuses it as a delete target — and what it leaked went where every
  * other run shares. `TMPDIR` is the one `os.tmpdir()` follows, so a nested
- * dispatch mkdtemp's under the CHILD's dir; trees that must stay host-wide (the
- * slot dir, the broker and permission sockets, the reviewer isolation tree) are
- * resolved in the parent and reach the child as absolute values.
+ * dispatch inherits the CHILD's dir; `spawnTempRoot` moves its private tree
+ * outside that per-spawn root so the parent's cleanup cannot cross-remove it.
+ * Trees that must stay host-wide (the slot dir, the broker and permission
+ * sockets, the reviewer isolation tree) are resolved in the parent and reach
+ * the child as absolute values.
  */
 export function childTempEnv(childTmp: string): Record<string, string> {
   return { TMPDIR: childTmp, TMP: childTmp, TEMP: childTmp };

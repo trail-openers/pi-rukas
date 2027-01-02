@@ -6,7 +6,7 @@
  * is harness-set only; it is not an operator configuration knob.
  */
 
-import { chmodSync, existsSync, lstatSync, mkdirSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, statSync } from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -35,6 +35,54 @@ export function allocatesChildScratch(role: string | undefined): boolean {
 
 function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
+}
+
+/**
+ * Choose the root for a new spawn's private tree. A nested child inherits its
+ * parent's per-spawn TMPDIR; allocating there would let the parent's recursive
+ * cleanup remove this dispatch's tree. Top-level spawns keep the requested
+ * root, including a redirected one below HOME.
+ */
+export function spawnTempRoot(requestedRoot: string = os.tmpdir()): string {
+  const inherited = inheritedSpawnRoot();
+  if (inherited === undefined) return requestedRoot;
+  const requested = safeResolve(requestedRoot);
+  if (
+    requested !== undefined &&
+    requested !== path.parse(requested).root &&
+    !isInside(requested, inherited) &&
+    !removesHome(requested)
+  )
+    return requestedRoot;
+  for (const candidate of ["/tmp", "/private/tmp", "/var/tmp"]) {
+    try {
+      if (!statSync(candidate).isDirectory()) continue;
+    } catch {
+      continue;
+    }
+    const resolved = safeResolve(candidate);
+    if (
+      resolved === undefined ||
+      resolved === path.parse(resolved).root ||
+      isInside(resolved, inherited) ||
+      removesHome(resolved)
+    )
+      continue;
+    return candidate;
+  }
+  throw new Error("child-scratch: no temporary root outside the inherited per-spawn tree");
+}
+
+/** The inherited per-spawn root in the exact shape childTempEnv creates. */
+function inheritedSpawnRoot(): string | undefined {
+  const childTmp =
+    process.env.PI_ENSEMBLE_CHILD_TMP === undefined
+      ? undefined
+      : safeResolve(process.env.PI_ENSEMBLE_CHILD_TMP);
+  if (childTmp === undefined) return undefined;
+  if (process.env.TMPDIR !== undefined && safeResolve(process.env.TMPDIR) !== childTmp)
+    return undefined;
+  return childTmp;
 }
 
 function removesHome(tmp: string): boolean {
@@ -188,16 +236,15 @@ export async function cleanupSpawn(
   childTmp: string,
   role: string,
   permissions?: SpawnPermissionCleanup,
-  reapChild?: () => Promise<boolean | undefined>,
+  reapChild?: () => Promise<unknown>,
   rm?: RemoveDir,
 ): Promise<void> {
-  let reaped = true;
   try {
-    const result = await reapChild?.();
-    reaped = result !== false;
+    await reapChild?.();
   } catch (err) {
-    reaped = false;
-    traceWarn(`spawn[${role}]: child cleanup failed: ${errorMessage(err)}`);
+    traceWarn(
+      `spawn[${role}]: child cleanup failed for ${childScratchDir(childTmp)}: ${errorMessage(err)}; removing scratch anyway`,
+    );
   }
   try {
     permissions?.broker?.stop();
@@ -208,12 +255,6 @@ export async function cleanupSpawn(
     permissions?.stopForgeBroker();
   } catch (err) {
     trace(`spawn[${role}]: forge broker stop failed: ${errorMessage(err)}`);
-  }
-  if (!reaped) {
-    traceWarn(
-      `spawn[${role}]: could not remove ${childTmp}: child reaping failed; scratch preserved at ${childScratchDir(childTmp)}`,
-    );
-    return;
   }
   await removeSpawnTempDir(childTmp, role, rm);
 }

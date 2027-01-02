@@ -331,15 +331,16 @@ try {
       async () => {
         throw new Error("injected reap failure");
       },
-      async () => {
+      async (dir) => {
         removedAfterFailedReap = true;
+        rmSync(dir, { recursive: true, force: true });
       },
     );
   } finally {
     process.stderr.write = originalReapWrite;
   }
-  assert.equal(removedAfterFailedReap, false, "a failed reap preserves the scratch tree");
-  assert.ok(existsSync(failedReapScratch), "the failed-reap scratch remains available for diagnosis");
+  assert.equal(removedAfterFailedReap, true, "cleanup still removes scratch after a failed reap");
+  assert.ok(!existsSync(failedReapScratch), "the failed-reap scratch is not preserved");
   assert.ok(reapWarnings.join("").includes(failedReapScratch));
   assert.ok(reapWarnings.join("").includes("injected reap failure"));
   rmSync(failedReapTmp, { recursive: true, force: true });

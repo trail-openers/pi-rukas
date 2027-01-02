@@ -1,6 +1,7 @@
 /** Continuation prompt-file and safe temp-root selection. */
 
 import { writeReaskPromptFile } from "./adversarial-verdict-reask-child.ts";
+import { spawnTempRoot } from "./child-scratch.ts";
 import { FIXER_ROLE } from "./lean/step-budget.ts";
 import { ROLES, type RoleName } from "./roles.ts";
 import type { WriteFence } from "./write-fence-contract.ts";
@@ -15,10 +16,9 @@ export async function writeRolePromptFileFor(
 ): Promise<{ dir: string; promptFile: string }> {
   const roleDef: (typeof ROLES)[RoleName] = ROLES[FIXER_ROLE];
   const fs = await import("node:fs/promises");
-  const os = await import("node:os");
   const path = await import("node:path");
   const systemPrompt = await fs.readFile(roleDef.promptFile, "utf8");
-  const tmpRoot = os.tmpdir();
+  const tmpRoot = spawnTempRoot();
   const protectedRoots = [fence.root, fence.repo, fence.scratch]
     .map((root) => safeResolve(root))
     .filter((root): root is string => root !== undefined);

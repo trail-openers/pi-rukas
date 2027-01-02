@@ -15,7 +15,7 @@ import path from "node:path";
 import type { Writable } from "node:stream";
 import { childCodemodeEnabled } from "./child-codemode.ts";
 import { childGuardsArgs } from "./child-guards.ts";
-import { childScratchHint, removeSpawnTempDir } from "./child-scratch.ts";
+import { childScratchHint, removeSpawnTempDir, spawnTempRoot } from "./child-scratch.ts";
 import type { ResolvedModelChoice } from "./models.ts";
 import type { PiJsonEvent } from "./pi-event-shapes.ts";
 import { excludeToolsFor } from "./role-tools.ts";
@@ -143,7 +143,7 @@ export async function writeRolePromptFile(
   role: string,
   systemPrompt: string,
 ): Promise<{ tmpDir: string; tmpPromptFile: string }> {
-  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "pi-rukas-"));
+  const tmpDir = await fs.mkdtemp(path.join(spawnTempRoot(), "pi-rukas-"));
   const tmpPromptFile = path.join(tmpDir, `${role}.md`);
   try {
     await fs.chmod(tmpDir, 0o700); // the #2051 walk reads a harness tree by owner AND mode

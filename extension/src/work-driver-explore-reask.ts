@@ -49,7 +49,7 @@ import {
   writeReaskPromptFile,
 } from "./adversarial-verdict-reask-child.ts";
 import { childGuardsArgs, preflightChildGuards } from "./child-guards.ts";
-import { childScratchHint, cleanupSpawn } from "./child-scratch.ts";
+import { childScratchHint, cleanupSpawn, spawnTempRoot } from "./child-scratch.ts";
 import { gateIntegrityFields, gateIntegrityStdio } from "./gate-integrity.ts";
 import { resolveModel } from "./models.ts";
 import { getPiInvocation } from "./pi-binary-resolve.ts";
@@ -233,8 +233,8 @@ export async function spawnExploreReaskChild(args: {
       );
       return { ok: false, reason: "spawn-failed" };
     } finally {
-      // Reap before removing the child temp tree. A failed reap preserves that
-      // tree and reports its path; the separate prompt tree is still removable.
+      // Reap before removing the child temp tree. A reaping failure is
+      // reported, and cleanup still attempts removal of both trees.
       if (childTmp !== undefined) {
         await cleanupSpawn(childTmp, "explore", undefined, reap);
       }
@@ -374,8 +374,7 @@ function detailFields(run: {
  *  prompt tree the same way. */
 async function mkdtempChildRoot(): Promise<string> {
   const fs = await import("node:fs/promises");
-  const os = await import("node:os");
-  const dir = await fs.mkdtemp(`${os.tmpdir()}/pi-rukas-explore-reask-`);
+  const dir = await fs.mkdtemp(`${spawnTempRoot()}/pi-rukas-explore-reask-`);
   await fs.chmod(dir, 0o700);
   return dir;
 }
