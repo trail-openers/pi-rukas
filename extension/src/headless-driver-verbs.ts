@@ -54,6 +54,7 @@ export const CLI_VALUE_FLAGS = new Set([
   // work-lean (`WORK_LEAN_VALUE_FLAGS`, and the caller's verify options of #2806).
   "--merge",
   "--spec-intake",
+  "--required-outputs",
   // #2929 — the head to adopt; its operand is a rev, never a verb, so the finder steps over it.
   "--adopt",
   "--verify-full",

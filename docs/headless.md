@@ -4,7 +4,7 @@
 
 ```
 pi-rukas-headless work-lean <issue> [--json] [--timeout <minutes>]
-pi-rukas-headless work-lean <issue> [--timeout <minutes>] [--base <branch>] [--spec-intake <require|derive>] [--merge <allowed|never>] [--unprepared <draft|refuse>] [--verify-full <cmd>] [--verify-test <cmd>] [--verify-roster <cmd>] [--test-dir <dir> --test-glob <glob>] [--json]
+pi-rukas-headless work-lean <issue> [--timeout <minutes>] [--base <branch>] [--spec-intake <require|derive>] [--required-outputs <json>] [--merge <allowed|never>] [--unprepared <draft|refuse>] [--verify-full <cmd>] [--verify-test <cmd>] [--verify-roster <cmd>] [--test-dir <dir> --test-glob <glob>] [--json]
 pi-rukas-headless work-lean <issue> (--restart | --continue-pr | --adopt <branch-or-commit>) [--json]
 pi-rukas-headless plan <descriptor> (--dry-run | --file) [--type <t>] [--context <text>] [--reviewed-digest <d>] [--issue <n>] [--template <file>] [--original <file>] [--json]
 pi-rukas-headless plan <descriptor> --start [--type <t>] [--context <text>] [--issue <n>] [--template <file>] [--original <file>] [--json]
@@ -917,8 +917,8 @@ Any other failure in this mode stops on `step-failed:branch` or `step-failed:com
     }
   },
   "verbs": {
-    "work": { "flags": ["--base", "--json", "--merge", "--spec-intake", "--restart", "--continue-pr", "--adopt", "--verify-full", "--verify-test", "--verify-roster", "--test-dir", "--test-glob", "--timeout", "--unprepared"] },
-    "work-lean": { "flags": ["--base", "--json", "--merge", "--spec-intake", "--restart", "--continue-pr", "--adopt", "--verify-full", "--verify-test", "--verify-roster", "--test-dir", "--test-glob", "--timeout", "--unprepared"] },
+    "work": { "flags": ["--base", "--json", "--merge", "--spec-intake", "--required-outputs", "--restart", "--continue-pr", "--adopt", "--verify-full", "--verify-test", "--verify-roster", "--test-dir", "--test-glob", "--timeout", "--unprepared"] },
+    "work-lean": { "flags": ["--base", "--json", "--merge", "--spec-intake", "--required-outputs", "--restart", "--continue-pr", "--adopt", "--verify-full", "--verify-test", "--verify-roster", "--test-dir", "--test-glob", "--timeout", "--unprepared"] },
     "plan": { "flags": ["--dry-run", "--file", "--type", "--context", "--reviewed-digest", "--issue", "--template", "--original", "--json", "--start", "--resume", "--answer", "--retry", "--confirm"] },
     "research": { "flags": ["--tier", "--context", "--json"] },
     "agents-md": { "flags": ["--deep", "--json"] },

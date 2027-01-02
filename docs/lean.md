@@ -6,6 +6,10 @@ specification is a set of tests proved to fail before anybody wrote the
 feature. Phase 1 of epic #1883. Source: `extension/src/lean/`; headless entry:
 `extension/src/headless/work-lean.ts`.
 
+## Required report outputs
+
+`dispatch_specialist`, each `dispatch_parallel` member, and the lean developer step accept an optional `requiredOutputs` list. A child-claimed item must appear as a non-empty top-level `## <name>` section; the harness checks labels and presence, not whether the claims are true. Object items with `verify: "changed-files"` or `verify: "line-count"` are instead derived by the harness from git or a file read, and a mismatch fails the dispatch. The lean verb accepts the same list as `--required-outputs <json>`. The deleted classic driver has no additional declaration path.
+
 ## What lean is
 
 One issue, one run, one state file. Each step decides its own verdict, the table

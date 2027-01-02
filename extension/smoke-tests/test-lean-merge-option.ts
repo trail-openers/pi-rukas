@@ -135,6 +135,7 @@ for (const role of ["developer", "ops", "explore"]) {
     "lean-caller-merge.ts",
     "lean-land-grant.ts",
     "lean/command.ts",
+    "lean/engine-types.ts",
     "lean/engine.ts",
     "lean/run-opts.ts",
     "lean/state.ts",
