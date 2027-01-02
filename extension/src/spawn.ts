@@ -18,7 +18,6 @@
  * `spawn-review-supervisors.ts` (#2943); keeps `spawnSpecialist`.
  */
 
-import { spawn } from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { preflightChildGuards } from "./child-guards.ts";
@@ -38,6 +37,7 @@ import { capKillAttribution } from "./spawn-caps.ts";
 import { applyChildBound } from "./spawn-child-bound.ts";
 import { buildSpawnChildEnv } from "./spawn-child-env.ts";
 import { installExitKillSeam, settleChildExit, startExitWait } from "./spawn-exit-await-session.ts";
+import { type SpawnTempResources, withSpawnTempDir } from "./spawn-lifecycle.ts";
 import { parentEndStdin } from "./spawn-stdin-close.ts";
 
 import * as gi from "./gate-integrity.ts";
@@ -69,9 +69,9 @@ import {
   createStderrAppend,
   makeRunId,
   reconcileObservedCounts,
+  spawnChildProcess,
   transcriptPathFor,
   willRetryAfter,
-  writeRolePromptFile,
 } from "./spawn-support.ts";
 import { armCapSession, declareKillFlags, traceKillCauses } from "./spawn-watchdog.ts";
 import { attachStdinErrorGuard } from "./stdin-guard.ts";
@@ -91,6 +91,8 @@ export async function spawnSpecialist(
   spec: DispatchSpec,
   opts: SpawnOptions = {},
 ): Promise<DispatchResult> {
+  if (!isRoleName(spec.role)) throw new Error(`Unknown role: ${spec.role}`);
+  const role = ROLES[spec.role];
   // #1528 — the per-process cap first, then the host-wide one (host-spawn-slots.ts).
   // #1975 — the reviewer isolation choke point: `runWithReviewerTree` relocates
   // a reviewer child's cwd and releases the tree in its own finally. #2019 — the
@@ -99,7 +101,12 @@ export async function spawnSpecialist(
   return runWithReviewerTree(spec, (s) =>
     withSpawnSlot(() =>
       withHostSpawnSlot(
-        () => withOperatorConfigGuard(s.role, () => spawnSpecialistInner(s, opts)),
+        () =>
+          withOperatorConfigGuard(s.role, () =>
+            withSpawnTempDir(spec.role, role.promptFile, (resources) =>
+              spawnSpecialistInner(s, opts, resources),
+            ),
+          ),
         opts.signal,
       ),
     ),
@@ -108,7 +115,8 @@ export async function spawnSpecialist(
 
 async function spawnSpecialistInner(
   spec: DispatchSpec,
-  opts: SpawnOptions = {},
+  opts: SpawnOptions,
+  resources: SpawnTempResources,
 ): Promise<DispatchResult> {
   if (!isRoleName(spec.role)) throw new Error(`Unknown role: ${spec.role}`);
 
@@ -117,10 +125,8 @@ async function spawnSpecialistInner(
   const role = ROLES[spec.role];
   // First spawn in this process: kick the version probe (fire-and-forget).
   kickPiResolutionProbe();
-  const systemPrompt = await fs.readFile(role.promptFile, "utf8");
   const cwd = spec.cwd ?? process.cwd();
-
-  const { tmpDir, tmpPromptFile } = await writeRolePromptFile(spec.role, systemPrompt);
+  const { tmpDir, tmpPromptFile } = resources;
 
   // Per-child transcript path. Pi will write its native session JSON here.
   // #573 — accept a caller-supplied runId (derived by the driver BEFORE spawn
@@ -136,7 +142,8 @@ async function spawnSpecialistInner(
   // a broker, trust children (interactive parent, or a headless /work cycle via
   // opts.workCycleTrust) get the trust marker and no socket.
   const permissions = planChildPermissions({ ...opts, runId, role: spec.role, cwd });
-  const { subagentGuardEnabled, broker } = permissions;
+  const { subagentGuardEnabled } = permissions;
+  resources.permissions = permissions;
   // #2160 — wait for the forge-read bind before the env is built. A bind
   // failure resolves the same way a success does (with no socket), so this
   // cannot fail the dispatch; what it prevents is publishing a socket path the
@@ -169,7 +176,7 @@ async function spawnSpecialistInner(
   // test-child-forge-credentials.ts pins the builder to exactly one occurrence.
   const childEnv = buildSpawnChildEnv(spec, permissions, opts, tmpDir, cwd);
   const leadsGroup = leadsProcessGroup(opts.processGroup);
-  const child = spawn(invocation.command, invocation.args, {
+  const child = await spawnChildProcess(invocation.command, invocation.args, tmpDir, spec.role, {
     cwd,
     shell: false,
     // stdin "pipe" (not "ignore") so we can send the initial prompt and
@@ -182,9 +189,11 @@ async function spawnSpecialistInner(
     // when the caller asks (spawn-kill.ts); normal exit still closes stdin.
     ...groupSpawnOpts(leadsGroup),
   });
+  resources.child = child;
   registerChild(child, leadsGroup);
   // #1863 — the kill SEAM goes in HERE, before any supervisor is armed below.
   const exitKillSeam = installExitKillSeam(child);
+  resources.killed = exitKillSeam;
 
   // #932 — universal EPIPE backstop (stdin-guard.ts): EPIPE fires async as `error`,
   // so without this listener the kickoff write, end(), or any later steer becomes
@@ -225,7 +234,7 @@ async function spawnSpecialistInner(
   // `spec.cwd`, a runtime note names the concrete working directory from line
   // 1: weak local models skim past generic "do not cd" doctrine, and a runtime
   // absolute path is a much harder cue to ignore (PR #192).
-  const cwdHint = buildCwdHint(spec.cwd);
+  const cwdHint = buildCwdHint(spec.cwd, childEnv);
   try {
     child.stdin.write(
       `${JSON.stringify({ type: "prompt", message: cwdHint + spec.prompt, images: spec.images })}\n`,
@@ -411,7 +420,10 @@ async function spawnSpecialistInner(
     // #3074 — the settle REAPS the child's process group (SIGTERM then SIGKILL,
     // awaited) whenever it leads one — the orphan incident was a review that
     // deleted its scratch dir while the tree it started ran on (settleChildExit).
-    [exitCode] = await settleChildExit(child, exitWait);
+    [exitCode] = await settleChildExit(child, exitWait, (reaped) => {
+      resources.reapFailed = !reaped;
+    });
+    resources.settled = true;
   } finally {
     stopWallClockBackstop();
     childBound.stop();
@@ -422,23 +434,6 @@ async function spawnSpecialistInner(
     detachAbortKill();
     stdoutPump.close(); // #1827 — why, at `attachStdoutLinePump`
     gate.capture();
-    // Best-effort cleanup of the temp prompt file; ignore errors.
-    fs.rm(tmpDir, { recursive: true, force: true }).catch(() => undefined);
-    // Stop the per-spawn permission broker; unlinks the socket file. Neither
-    // teardown step can fail the dispatch: the temp dir is best-effort and a
-    // leftover socket file says nothing about the child's result.
-    try {
-      broker?.stop();
-    } catch (err) {
-      trace(`spawn[${spec.role}]: broker stop failed: ${(err as Error).message}`);
-    }
-    // #2160 — same finally, same best-effort rule: a leftover forge-read socket
-    // says nothing about the child's result.
-    try {
-      permissions.stopForgeBroker();
-    } catch (err) {
-      trace(`spawn[${spec.role}]: forge broker stop failed: ${(err as Error).message}`);
-    }
   }
 
   // The five kill-cause stderr lines come from the module that owns the flags

@@ -55,6 +55,7 @@ function hasRule(prompt: string): { missing: string[] } {
   for (const lever of LEVERS) if (!prompt.includes(lever)) missing.push(lever);
   if (!/never write under \$HOME/i.test(prompt)) missing.push("never write under $HOME");
   if (!/outside (its|the|your) review tree/i.test(prompt)) missing.push("outside its review tree");
+  if (!prompt.includes("PI_ENSEMBLE_CHILD_SCRATCH")) missing.push("harness scratch variable");
   // #2051 AC1 — the size and cleanup half of the rule, asserted as three separate
   // obligations: each one the module must state, and each one a rule a reviewer
   // can ignore while still honouring the mktemp/HOME sentences above.

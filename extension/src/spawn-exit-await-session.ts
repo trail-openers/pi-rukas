@@ -94,9 +94,13 @@ export function startExitWait(child: ChildProcess, killed: () => boolean): Child
 export async function settleChildExit(
   child: ChildProcess,
   wait: ChildExitWait,
+  onReap?: (reaped: boolean) => void,
 ): Promise<[number | null, NodeJS.Signals | null]> {
   const settled = await wait.promise;
-  if (!isGroupChild(child)) return settled;
+  if (!isGroupChild(child)) {
+    onReap?.(true);
+    return settled;
+  }
   // #3074 — the reap runs AFTER the wait resolves, and re-probes the group from
   // scratch: a leader that exited on its own left any SIGTERM-ignoring
   // descendant running, and `killProcessTree`'s SIGKILL rides a timer no one
@@ -104,9 +108,10 @@ export async function settleChildExit(
   // group is gone. The leader is already reaped here, so the settle grace costs
   // a clean child one signal-0 probe.
   const reaped = await reapProcessGroup(child).catch(() => false);
+  onReap?.(reaped);
   if (!reaped) {
     traceWarn(
-      `spawn: child ${child.pid ?? "?"} left a process group that survived SIGKILL — recorded and the scratch directory is deleted anyway`,
+      `spawn: child ${child.pid ?? "?"} left a process group that survived SIGKILL — recorded and left behind`,
     );
   }
   return settled;

@@ -126,9 +126,9 @@ export default function registerChildGuards(originalPi: ExtensionAPI): void {
   // child entry points carry one reviewer hook. It self-gates on its own switch
   // and on the role — a child the spawn did not stamp a read-only role into
   // (a developer, an ops child) registers nothing, so the count moves only for a
-  // confined role. Its roots are the child's own cwd and `PI_ENSEMBLE_CHILD_TMP`,
-  // which is also where the scratch HOME (reviewer-scratch-home.ts) lives, so the
-  // guard and the redirect name one tree.
+  // confined role. Its roots are the child's own cwd, `PI_ENSEMBLE_CHILD_TMP` and
+  // the named `PI_ENSEMBLE_CHILD_SCRATCH` subdirectory, beside the scratch HOME
+  // (reviewer-scratch-home.ts), so the guard and the redirect name one temp tree.
   // #2160 — the helper roles' only forge surface, and #2382 — one line because
   // the rule lives in the function's jsdoc: the companion owns `forge_read` in
   // every mode, so this call sits ABOVE the subagent-mode no-op below (which is

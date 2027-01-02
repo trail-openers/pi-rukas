@@ -49,6 +49,7 @@ import {
   writeReaskPromptFile,
 } from "./adversarial-verdict-reask-child.ts";
 import { childGuardsArgs, preflightChildGuards } from "./child-guards.ts";
+import { childScratchHint, cleanupSpawn } from "./child-scratch.ts";
 import { gateIntegrityFields, gateIntegrityStdio } from "./gate-integrity.ts";
 import { resolveModel } from "./models.ts";
 import { getPiInvocation } from "./pi-binary-resolve.ts";
@@ -232,16 +233,13 @@ export async function spawnExploreReaskChild(args: {
       );
       return { ok: false, reason: "spawn-failed" };
     } finally {
-      const fs = await import("node:fs/promises");
-      // #3074 — the group dies before its scratch goes, for the same reason the
-      // spawn path reaps before its temp dir: an orphaned child holding a deleted
-      // root is how a probe burned CPU for hours. Recorded and left alone past
-      // SIGKILL (`reapProcessGroup` warns), never a reason to skip the removal.
-      if (reap !== undefined) await reap().catch(() => undefined);
-      for (const dir of [promptDir, childTmp]) {
-        if (dir !== undefined) {
-          await fs.rm(dir, { recursive: true, force: true }).catch(() => undefined);
-        }
+      // Reap before removing the child temp tree. A failed reap preserves that
+      // tree and reports its path; the separate prompt tree is still removable.
+      if (childTmp !== undefined) {
+        await cleanupSpawn(childTmp, "explore", undefined, reap);
+      }
+      if (promptDir !== undefined) {
+        await cleanupSpawn(promptDir, "explore");
       }
     }
   });
@@ -316,7 +314,12 @@ async function runExploreReaskChild(
       );
     });
   };
-  const run = await runOneShotChildWithRefusalLoop(child, args.prompt, settle, childTmp);
+  const run = await runOneShotChildWithRefusalLoop(
+    child,
+    childScratchHint(childEnv) + args.prompt,
+    settle,
+    childTmp,
+  );
   const text = reaskReplyText(run.rawStdout);
   if (run.refusalLoopEvidence !== undefined) {
     return {

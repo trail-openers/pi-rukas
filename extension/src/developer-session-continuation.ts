@@ -41,7 +41,6 @@
 
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { writeReaskPromptFile } from "./adversarial-verdict-reask-child.ts";
 import {
   createChildForgeConfigDir,
   forgeReadChildEnv,
@@ -49,7 +48,9 @@ import {
 } from "./child-forge-env.ts";
 import { childGuardsArgs, preflightChildGuards } from "./child-guards.ts";
 import { stampChildRole } from "./child-role-env.ts";
+import { childScratchEnvForLocation, childScratchHint, cleanupSpawn } from "./child-scratch.ts";
 import { continuationReplyText, lastAgentEndFinalTurn } from "./continuation-stream.ts";
+import { writeRolePromptFileFor } from "./developer-continuation-prompt.ts";
 import { scrubGitLocation } from "./git-env.ts";
 import { importEnv } from "./lean-import-env.ts";
 import { FIXER_ROLE } from "./lean/step-budget.ts";
@@ -59,9 +60,14 @@ import type { RefusalLoopEvidence } from "./refusal-loop-detector.ts";
 import { refusalLoopTmpRoot } from "./refusal-loop-log.ts";
 import { runOneShotChildWithRefusalLoop } from "./refusal-loop-one-shot.ts";
 import { excludeToolsFor } from "./role-tools.ts";
-import { ROLES, type RoleName } from "./roles.ts";
 import { type OneShotChildExit, oneShotFailureDetail } from "./rpc-oneshot-child.ts";
-import { groupSpawnOpts, killProcessTree, leadsProcessGroup, registerChild } from "./spawn-kill.ts";
+import {
+  groupSpawnOpts,
+  killProcessTree,
+  leadsProcessGroup,
+  reapProcessGroup,
+  registerChild,
+} from "./spawn-kill.ts";
 import { withOperatorConfigGuard } from "./spawn-operator-config.ts";
 import { attachStdinErrorGuard } from "./stdin-guard.ts";
 import { trace, traceWarn } from "./trace.ts";
@@ -179,19 +185,6 @@ export function continuationChildArgs(args: {
   return argv;
 }
 
-/** The fixer's system prompt, written the way `spawnSpecialist` does, so the resumed child is
- *  configured like the child it continues. The temp DIRECTORY travels with the file because the
- *  caller owns its removal. The role is not a parameter: the gate in `spawnDeveloperContinuationChild`
- *  admits exactly {@link FIXER_ROLE}, which is also what narrows the roster lookup below. */
-async function writeRolePromptFileFor(): Promise<{ dir: string; promptFile: string }> {
-  const roleDef: (typeof ROLES)[RoleName] = ROLES[FIXER_ROLE];
-  const fs = await import("node:fs/promises");
-  const os = await import("node:os");
-  const path = await import("node:path");
-  const systemPrompt = await fs.readFile(roleDef.promptFile, "utf8");
-  return writeReaskPromptFile(FIXER_ROLE, systemPrompt, os.tmpdir(), path.join);
-}
-
 /**
  * The production continuation: one `pi` child on the first child's session, one prompt, its own
  * wall clock, and nothing else.
@@ -259,8 +252,9 @@ export async function spawnDeveloperContinuationChild(
   const choice = resolveModel(args.role);
   return withOperatorConfigGuard(args.role, async () => {
     let promptDir: string | undefined;
+    let reap: (() => Promise<boolean>) | undefined;
     try {
-      const written = await writeRolePromptFileFor();
+      const written = await writeRolePromptFileFor(args.writeFence);
       promptDir = written.dir;
       const invocation = getPiInvocation(
         continuationChildArgs({
@@ -276,6 +270,9 @@ export async function spawnDeveloperContinuationChild(
         invocation.args,
         args,
         written.dir,
+        (reapFn) => {
+          reap = reapFn;
+        },
         deps,
       );
     } catch (err) {
@@ -284,8 +281,7 @@ export async function spawnDeveloperContinuationChild(
       return { ok: false, reason: "spawn-failed" };
     } finally {
       if (promptDir !== undefined) {
-        const fs = await import("node:fs/promises");
-        await fs.rm(promptDir, { recursive: true, force: true }).catch(() => undefined);
+        await cleanupSpawn(promptDir, args.role, undefined, reap);
       }
     }
   });
@@ -303,6 +299,7 @@ async function runContinuationChild(
     workCycleTrust?: boolean;
   },
   childTmp: string,
+  onReap: (reap: () => Promise<boolean>) => void,
   deps: { spawn?: typeof spawn },
 ): Promise<ContinuationOutcome> {
   // The caller removes promptDir in its finally; keeping the config below that
@@ -310,6 +307,14 @@ async function runContinuationChild(
   const configDir = keepsForgeLogin(args.role) ? undefined : createChildForgeConfigDir(childTmp);
   const childEnv = forgeReadChildEnv(process.env, args.role, undefined, configDir);
   childEnv.PI_ENSEMBLE_CHILD_TMP = childTmp;
+  Object.assign(
+    childEnv,
+    childScratchEnvForLocation(args.role, childTmp, args.cwd, [
+      args.writeFence.root,
+      args.writeFence.repo,
+      args.writeFence.scratch,
+    ]),
+  );
   childEnv.PI_ENSEMBLE_REFUSAL_LOOP_TMP = refusalLoopTmpRoot();
 
   // The fence the first child ran behind, re-applied: the env names the root, the repo and the
@@ -367,9 +372,12 @@ async function runContinuationChild(
   // own: a child with no pid cannot lead a group, and `registerChild` also arms an `exit` listener,
   // so a handle that cannot carry one must not turn a continuation into a failed dispatch. A fake
   // that cannot lead a group is what `leadsProcessGroup` already answers for at every kill site.
+  let groupRegistered = false;
   if (leadsGroup && child.pid !== undefined && typeof child.once === "function") {
     registerChild(child, true);
+    groupRegistered = true;
   }
+  onReap(() => (groupRegistered ? reapProcessGroup(child) : Promise.resolve(true)));
   attachStdinErrorGuard(child.stdin, CONTINUATION_SOURCE_TAG);
   // ONE prompt, stdin held open, and the close done by the first `agent_end`. The
   // bound below stays the backstop — this kills nothing, so a hung child that never
@@ -403,7 +411,12 @@ async function runContinuationChild(
       );
     });
   };
-  const run = await runOneShotChildWithRefusalLoop(child, args.prompt, settle, childTmp);
+  const run = await runOneShotChildWithRefusalLoop(
+    child,
+    childScratchHint(childEnv) + args.prompt,
+    settle,
+    childTmp,
+  );
   if (run.refusalLoopEvidence !== undefined) {
     trace(
       `${CONTINUATION_SOURCE_TAG}: refusal-loop stopped the child (${String(run.refusalLoopEvidence.count)} refused ${run.refusalLoopEvidence.tool} calls)`,

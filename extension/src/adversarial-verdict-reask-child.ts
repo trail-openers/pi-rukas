@@ -30,6 +30,12 @@ import {
 } from "./child-forge-env.ts";
 import { childGuardsArgs } from "./child-guards.ts";
 import { stampChildRole } from "./child-role-env.ts";
+import {
+  childScratchEnvForLocation,
+  childScratchHint,
+  cleanupSpawn,
+  removeSpawnTempDir,
+} from "./child-scratch.ts";
 import { gateIntegrityFields, gateIntegrityStdio } from "./gate-integrity.ts";
 import { scrubGitLocation } from "./git-env.ts";
 import { importEnv } from "./lean-import-env.ts";
@@ -261,14 +267,10 @@ export async function spawnVerdictReaskChild(args: {
       trace(`${VERDICT_REASK_SOURCE_TAG}: prompt file could not be prepared (${reason})`);
       return { ok: false, reason: "spawn-failed" };
     } finally {
-      // #3074 — the group dies before its scratch goes: the prompt dir is
-      // deleted only once the tree the child started is reaped (or recorded as
-      // SIGKILL-proof, which `reapProcessGroup` warns about and does not hold
-      // cleanup for). Best-effort teardown, same rule as the rm below.
-      if (reap !== undefined) await reap().catch(() => undefined);
+      // Reap before removing the prompt/scratch tree. A failed reap preserves
+      // the tree and reports both paths instead of deleting under a live child.
       if (promptDir !== undefined) {
-        const fs = await import("node:fs/promises");
-        await fs.rm(promptDir, { recursive: true, force: true }).catch(() => undefined);
+        await cleanupSpawn(promptDir, args.role, undefined, reap);
       }
     }
   });
@@ -288,6 +290,10 @@ async function runReaskChild(
   const configDir = keepsForgeLogin(args.role) ? undefined : createChildForgeConfigDir(childTmp);
   const childEnv = forgeReadChildEnv(process.env, args.role, undefined, configDir);
   childEnv.PI_ENSEMBLE_CHILD_TMP = childTmp;
+  Object.assign(
+    childEnv,
+    childScratchEnvForLocation(args.role, childTmp, args.cwd ?? process.cwd()),
+  );
   childEnv.PI_ENSEMBLE_REFUSAL_LOOP_TMP = refusalLoopTmpRoot();
   // The role stamp, asked through the same helper the spawn path uses — gated
   // and verbatim like the continuation child's, AFTER `forgeReadChildEnv`
@@ -349,7 +355,12 @@ async function runReaskChild(
       );
     });
   };
-  const run = await runOneShotChildWithRefusalLoop(child, args.prompt, settle, childTmp);
+  const run = await runOneShotChildWithRefusalLoop(
+    child,
+    childScratchHint(childEnv) + args.prompt,
+    settle,
+    childTmp,
+  );
   const text = reaskReplyText(run.rawStdout);
   if (run.refusalLoopEvidence !== undefined) {
     return {
@@ -417,11 +428,16 @@ export async function writeReaskPromptFile(
 ): Promise<{ dir: string; promptFile: string }> {
   const fs = await import("node:fs/promises");
   const tmpDir = await fs.mkdtemp(join(tmpRoot, "pi-rukas-reask-"));
-  await fs.chmod(tmpDir, 0o700);
-  const promptFile = join(tmpDir, `${role}.md`);
-  // 0600 explicitly, not the umask's default: the harness reads this tree by
-  // owner AND mode, and a group/world-readable copy of the role's system prompt
-  // in a shared /tmp is the thing that walk is meant to refuse.
-  await fs.writeFile(promptFile, systemPrompt, { mode: 0o600 });
-  return { dir: tmpDir, promptFile };
+  try {
+    await fs.chmod(tmpDir, 0o700);
+    const promptFile = join(tmpDir, `${role}.md`);
+    // 0600 explicitly, not the umask's default: the harness reads this tree by
+    // owner AND mode, and a group/world-readable copy of the role's system prompt
+    // in a shared /tmp is the thing that walk is meant to refuse.
+    await fs.writeFile(promptFile, systemPrompt, { mode: 0o600 });
+    return { dir: tmpDir, promptFile };
+  } catch (err) {
+    await removeSpawnTempDir(tmpDir, role);
+    throw err;
+  }
 }

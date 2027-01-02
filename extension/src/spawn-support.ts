@@ -15,6 +15,7 @@ import path from "node:path";
 import type { Writable } from "node:stream";
 import { childCodemodeEnabled } from "./child-codemode.ts";
 import { childGuardsArgs } from "./child-guards.ts";
+import { childScratchHint, removeSpawnTempDir } from "./child-scratch.ts";
 import type { ResolvedModelChoice } from "./models.ts";
 import type { PiJsonEvent } from "./pi-event-shapes.ts";
 import { excludeToolsFor } from "./role-tools.ts";
@@ -26,6 +27,8 @@ import {
 } from "./spawn-extension-forward.ts";
 import { traceWarn } from "./trace.ts";
 import type { DispatchUsage } from "./types.ts";
+
+export { spawnChildProcess } from "./spawn-process.ts";
 
 // #543 F6 / #952 — the token-budget cap moved to spawn-token-budget.ts
 // (comments verbatim, nothing shortened) to keep this module under the
@@ -128,9 +131,9 @@ export const STDERR_TAIL_BYTES = 64 * 1024;
  *
  * The directory is ALSO the child's own temp root (#2200, #2241): the child gets
  * it as `PI_ENSEMBLE_CHILD_TMP` and, through `childTempEnv`, as its `TMPDIR`,
- * `TMP` and `TEMP` — the only temp tree the deletion rule lets it remove, and the
- * only one its tools write into. One dir for both jobs: the spawn already makes
- * exactly one, and a second is a root nobody owns.
+ * `TMP` and `TEMP`. The deletion rule also lets it remove the named
+ * `PI_ENSEMBLE_CHILD_SCRATCH` subdirectory below it. One dir for both jobs: the
+ * spawn already makes exactly one, and a second is a root nobody owns.
  *
  * Lives here rather than inline in `spawn.ts` for the AGENTS.md §12 size cap;
  * the seam is the write AND the directory it lives in, so the caller cannot end
@@ -141,10 +144,15 @@ export async function writeRolePromptFile(
   systemPrompt: string,
 ): Promise<{ tmpDir: string; tmpPromptFile: string }> {
   const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "pi-rukas-"));
-  await fs.chmod(tmpDir, 0o700); // the #2051 walk reads a harness tree by owner AND mode
   const tmpPromptFile = path.join(tmpDir, `${role}.md`);
-  await fs.writeFile(tmpPromptFile, systemPrompt);
-  return { tmpDir, tmpPromptFile };
+  try {
+    await fs.chmod(tmpDir, 0o700); // the #2051 walk reads a harness tree by owner AND mode
+    await fs.writeFile(tmpPromptFile, systemPrompt);
+    return { tmpDir, tmpPromptFile };
+  } catch (err) {
+    await removeSpawnTempDir(tmpDir, role);
+    throw err;
+  }
 }
 
 /**
@@ -217,9 +225,11 @@ export function attachStderrTail(
   stderr?.on("data", appendStderr);
 }
 
-export function buildCwdHint(cwd: string | undefined): string {
-  if (!cwd) return "";
-  return `[runtime context: your shell starts in ${cwd}. Do NOT 'cd' to any worktree path — you are already there. If you genuinely need to operate on a different directory, use the tool's flag (\`git -C <path>\`, \`cargo --manifest-path <path>\`, \`npm --prefix <path>\`) — never \`cd && X\`, which prompts the user and caches as an exact-hash entry that never re-matches.]\n\n`;
+export function buildCwdHint(cwd: string | undefined, env?: NodeJS.ProcessEnv): string {
+  const hint = cwd
+    ? `[runtime context: your shell starts in ${cwd}. Do NOT 'cd' to any worktree path — you are already there. If you genuinely need to operate on a different directory, use the tool's flag (\`git -C <path>\`, \`cargo --manifest-path <path>\`, \`npm --prefix <path>\`) — never \`cd && X\`, which prompts the user and caches as an exact-hash entry that never re-matches.]\n\n`
+    : "";
+  return hint + childScratchHint(env);
 }
 
 /**
