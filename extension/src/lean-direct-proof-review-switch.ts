@@ -1,6 +1,6 @@
 /**
  * lean-direct-proof-review-switch — the engine-process switch for the direct proof-review
- * measurement arm. `PI_ENSEMBLE_LEAN_DIRECT_REVIEW_SKIP=1` skips the review; every other value,
+ * measurement arm. `PI_ENSEMBLE_LEAN_DIRECT_REVIEW_SKIP=0` skips the review; every other value,
  * including an unset variable, runs it. The read happens once at review start and the arm is then
  * carried by the review step's durable record, so a resume never consults the environment again.
  */
@@ -13,7 +13,7 @@ export const DIRECT_REVIEW_SKIP_LAND_ENV = "PI_ENSEMBLE_LEAN_DIRECT_REVIEW_SKIP_
 /** The arm identity persisted on a skipped review's outcome. */
 export interface DirectReviewSwitchedOff {
   name: typeof DIRECT_REVIEW_SKIP_ENV;
-  value: "1";
+  value: "0";
 }
 
 /** The separate landing opt-in and the operator decision recorded with it. */
@@ -36,7 +36,7 @@ export function readDirectProofReviewSwitch(
 ): DirectProofReviewSwitch {
   if (saved !== undefined) return { name: saved.name, value: saved.value, enabled: false };
   const value = process.env.PI_ENSEMBLE_LEAN_DIRECT_REVIEW_SKIP;
-  return { name: DIRECT_REVIEW_SKIP_ENV, value, enabled: value !== "1" };
+  return { name: DIRECT_REVIEW_SKIP_ENV, value, enabled: value !== "0" };
 }
 
 /** The skipped arm, or `undefined` when the ordinary review runs. */
@@ -44,10 +44,10 @@ export function directProofReviewSkip(
   saved?: DirectReviewSwitchedOff,
 ): DirectReviewSwitchedOff | undefined {
   const read = readDirectProofReviewSwitch(saved);
-  return read.enabled ? undefined : { name: DIRECT_REVIEW_SKIP_ENV, value: "1" };
+  return read.enabled ? undefined : { name: DIRECT_REVIEW_SKIP_ENV, value: "0" };
 }
 
-/** Whether the direct proof review runs. Default on; only the literal `1` skips it. */
+/** Whether the direct proof review runs. Default on; only the literal `0` skips it. */
 export function leanDirectProofReviewEnabled(): boolean {
   return readDirectProofReviewSwitch().enabled;
 }
@@ -70,9 +70,9 @@ export function directReviewSwitchedOffProblem(value: unknown): string | undefin
   if (
     Object.keys(record).sort().join(",") !== "name,value" ||
     record.name !== DIRECT_REVIEW_SKIP_ENV ||
-    record.value !== "1"
+    record.value !== "0"
   )
-    return `outcome directReviewSwitchedOff must record ${DIRECT_REVIEW_SKIP_ENV}=1`;
+    return `outcome directReviewSwitchedOff must record ${DIRECT_REVIEW_SKIP_ENV}=0`;
   return undefined;
 }
 
@@ -82,7 +82,7 @@ export function directReviewSwitchedOffField(value: unknown): {
 } {
   if (directReviewSwitchedOffProblem(value) !== undefined) return {};
   const record = value as DirectReviewSwitchedOff;
-  return { directReviewSwitchedOff: { name: record.name, value: "1" } };
+  return { directReviewSwitchedOff: { name: record.name, value: "0" } };
 }
 
 /** Why a value is not a recorded skipped-review landing decision. */

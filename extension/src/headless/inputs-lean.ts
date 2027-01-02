@@ -12,7 +12,7 @@
  * The rows live together because they share a reader convention as well as a
  * prefix: each is one exported reader read at CALL time. Most only turn off at the literal `"0"`
  * (`LEAN_DIRECT_LAND` is off by default and on only at `"1"`); the direct review skip row is the
- * explicit exception, where only `"1"` skips. A name goes here when its reader lives under `lean/`
+ * explicit exception, where only `"0"` skips. A name goes here when its reader lives under `lean/`
  * or beside the direct proof review switches; the builders are `entry.ts`'s.
  */
 
@@ -47,7 +47,7 @@ export const HEADLESS_INPUTS_LEAN: readonly HostInput[] = [
   // which merges the certified head. Only the literal `1` turns it on. The reader is
   // `leanDirectLandEnabled` in lean-direct-land-switch.ts.
   flag("LEAN_DIRECT_LAND", false),
-  // Skip the direct proof review for a measurement arm. Default off: only the literal `1` skips;
+  // Skip the direct proof review for a measurement arm. Default off: only the literal `0` skips;
   // every other value or an unset variable runs the review. The reader is
   // `readDirectProofReviewSwitch` in lean-direct-proof-review-switch.ts, read once at review start.
   flag("LEAN_DIRECT_REVIEW_SKIP", false),

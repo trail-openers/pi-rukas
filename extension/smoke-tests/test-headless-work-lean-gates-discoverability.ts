@@ -146,7 +146,7 @@ const { assert, failures } = makeAssert();
       outcome: {
         kind: "error",
         message: "failed",
-        directReviewSwitchedOff: { name: DIRECT_REVIEW_SKIP_ENV, value: "1" },
+        directReviewSwitchedOff: { name: DIRECT_REVIEW_SKIP_ENV, value: "0" },
       },
     },
   ];

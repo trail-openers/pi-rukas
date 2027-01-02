@@ -50,7 +50,7 @@ export async function prepareProofReview(
   const switchRead = readDirectProofReviewSwitch(recorded);
   const skipped: DirectReviewSwitchedOff | undefined = switchRead.enabled
     ? undefined
-    : (recorded ?? { name: switchRead.name, value: "1" });
+    : (recorded ?? { name: switchRead.name, value: "0" });
   let landing: DirectReviewSkipLanding | undefined;
   if (skipped !== undefined) {
     if (recorded !== undefined) landing = recordedLanding;

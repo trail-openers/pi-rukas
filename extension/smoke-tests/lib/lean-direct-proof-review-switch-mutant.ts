@@ -20,7 +20,7 @@ const EXTENSION = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const ROOT = join(EXTENSION, "..");
 const READER = `const skipped: DirectReviewSwitchedOff | undefined = switchRead.enabled
     ? undefined
-    : (recorded ?? { name: switchRead.name, value: "1" });`;
+    : (recorded ?? { name: switchRead.name, value: "0" });`;
 
 export interface MutantRun {
   status: number | null;

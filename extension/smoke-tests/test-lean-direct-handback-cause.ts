@@ -47,7 +47,7 @@ const { assert, failures } = makeAssert();
 // A skipped arm never hides the later CI or infrastructure cause from the hand-back.
 {
   const head = "a".repeat(40);
-  const arm = { name: DIRECT_REVIEW_SKIP_ENV, value: "1" } as const;
+  const arm = { name: DIRECT_REVIEW_SKIP_ENV, value: "0" } as const;
   const direct: Step = {
     key: "7:direct:0",
     state: "direct",

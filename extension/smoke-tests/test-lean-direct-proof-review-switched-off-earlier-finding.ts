@@ -74,7 +74,7 @@ try {
       if (published !== undefined) published.prUrl = "https://github.com/o/r/pull/42";
     },
     {
-      PI_ENSEMBLE_LEAN_DIRECT_REVIEW_SKIP: "1",
+      PI_ENSEMBLE_LEAN_DIRECT_REVIEW_SKIP: "0",
       PI_ENSEMBLE_LEAN_DIRECT_REVIEW_SKIP_LAND: "1",
       PI_ENSEMBLE_LEAN_DIRECT_LAND: "1",
       PI_ENSEMBLE_LEAN_DIRECT_CERTIFY: undefined,

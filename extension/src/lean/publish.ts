@@ -363,7 +363,7 @@ export async function publishOutcome(ctx: HandlerCtx, deps: PublishDeps): Promis
         reviewOutcome?.kind === "done"
           ? (reviewOutcome.directReviewSwitchedOff ??
             (reviewOutcome.directCertificate?.review?.switchedOff === true
-              ? { name: DIRECT_REVIEW_SKIP_ENV, value: "1" as const }
+              ? { name: DIRECT_REVIEW_SKIP_ENV, value: "0" as const }
               : undefined))
           : undefined;
       const directTicketReview = directOutcome?.ticketReview;

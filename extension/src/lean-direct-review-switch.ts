@@ -118,7 +118,7 @@ export function directReviewSkipArm(outcome: Step["outcome"]): DirectReviewSwitc
   return (
     outcome?.directReviewSwitchedOff ??
     (outcome?.directCertificate?.review?.switchedOff === true
-      ? { name: DIRECT_REVIEW_SKIP_ENV, value: "1" as const }
+      ? { name: DIRECT_REVIEW_SKIP_ENV, value: "0" as const }
       : undefined)
   );
 }

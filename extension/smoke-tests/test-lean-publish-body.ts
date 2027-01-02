@@ -241,10 +241,10 @@ function bodyOf(o: Omit<Partial<PublishBodyInput>, "spec"> & { spec: PiSpec }): 
 {
   const body = bodyOf({
     spec: spec("test"),
-    reviewSkipped: { name: DIRECT_REVIEW_SKIP_ENV, value: "1" },
+    reviewSkipped: { name: DIRECT_REVIEW_SKIP_ENV, value: "0" },
   });
   assert(
-    body.includes(`${DIRECT_REVIEW_SKIP_ENV}=1`) &&
+    body.includes(`${DIRECT_REVIEW_SKIP_ENV}=0`) &&
       body.includes("no reviewer judged the head") &&
       !lines(body).some((line) => line.startsWith("- review: reviewed")),
     "(r3) a skipped review is named in the PR body instead of a completed review",

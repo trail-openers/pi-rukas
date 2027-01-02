@@ -78,7 +78,7 @@ const runCase = (value: string | undefined, opts: CaseOpts = {}) =>
           state: "review",
           startedAt: 3,
           progress: {
-            directReviewSwitchedOff: { name: DIRECT_REVIEW_SKIP_ENV, value: "1" },
+            directReviewSwitchedOff: { name: DIRECT_REVIEW_SKIP_ENV, value: "0" },
             ...(opts.recordedLanding === true
               ? {
                   directReviewSkipLanding: {
@@ -157,7 +157,7 @@ try {
     .split("\n")
     .find((line) => line.startsWith(`| \`${DIRECT_REVIEW_SKIP_ENV}\``));
   assert(row !== undefined, "configuration.md has the review-skip row");
-  assert(row.includes("`1`") && row.includes("Sources:") && row.includes("CHECK_ENV_ALLOW"),
+  assert(row.includes("`0`") && row.includes("Sources:") && row.includes("CHECK_ENV_ALLOW"),
     "the row names the only skip value, sources and child allow-list");
   assert(docs("lean.md").includes(DIRECT_REVIEW_SKIP_ENV), "lean.md names the switch");
   assert(HEADLESS_INPUTS.find((entry) => entry.name === DIRECT_REVIEW_SKIP_ENV)?.default === false,
@@ -174,10 +174,10 @@ try {
   });
   for (const [value, want] of [
     [undefined, true],
-    ["0", true],
+    ["0", false],
     ["", true],
     ["arbitrary", true],
-    ["1", false],
+    ["1", true],
   ] as [string | undefined, boolean][]) {
     await withEnv({ [DIRECT_REVIEW_SKIP_ENV]: value }, async () => {
       assert(leanDirectProofReviewEnabled() === want,
@@ -186,7 +186,7 @@ try {
   }
 
   await withEnv(
-    { [DIRECT_REVIEW_SKIP_ENV]: "1", [DIRECT_REVIEW_SKIP_LAND_ENV]: "1" },
+    { [DIRECT_REVIEW_SKIP_ENV]: "0", [DIRECT_REVIEW_SKIP_LAND_ENV]: "1" },
     async () => {
       const childEnv = verifyChildEnv();
       assert(!(DIRECT_REVIEW_SKIP_ENV in childEnv), "project commands cannot inherit the switch");
@@ -200,7 +200,7 @@ try {
       }
       for (const role of ["developer", "ops", "explore"]) {
         const child = buildChildForgeEnv(
-          { [DIRECT_REVIEW_SKIP_ENV]: "1", [DIRECT_REVIEW_SKIP_LAND_ENV]: "1", PATH: "/usr/bin" },
+          { [DIRECT_REVIEW_SKIP_ENV]: "0", [DIRECT_REVIEW_SKIP_LAND_ENV]: "1", PATH: "/usr/bin" },
           role,
           "",
         );
@@ -211,19 +211,19 @@ try {
   );
 
   const notes: string[] = [];
-  const skipped = await runCase("1", {
+  const skipped = await runCase("0", {
     reviewNote: async (_repo, _pr, text) => {
       notes.push(text);
     },
   });
-  assert(skipped.children === 0, "1 skips the reviewer dispatch");
+  assert(skipped.children === 0, "0 skips the reviewer dispatch");
   assert(skipped.leftovers.length === 0 && skipped.sameTree && skipped.sameHead,
     "the skip opens no scratch tree and leaves the branch alone");
   assert(skipped.outcome?.kind === "done", "the skipped review step is done");
   assert(skipped.outcome.directReviewSwitchedOff?.name === DIRECT_REVIEW_SKIP_ENV &&
-    skipped.outcome.directReviewSwitchedOff.value === "1",
+    skipped.outcome.directReviewSwitchedOff.value === "0",
   "the outcome records the variable and its value");
-  assert(notes.length === 1 && notes[0]?.includes(`${DIRECT_REVIEW_SKIP_ENV}=1`) &&
+  assert(notes.length === 1 && notes[0]?.includes(`${DIRECT_REVIEW_SKIP_ENV}=0`) &&
     notes[0].includes("engine") && notes[0].includes("child") &&
     notes[0].includes(DIRECT_REVIEW_SKIP_LAND_ENV) && notes[0].includes("--merge allowed") &&
     notes[0].includes("no reviewer judged the head"),
@@ -245,7 +245,7 @@ try {
     directCertificate: { ...cert, review: { ...cert?.review, switchedOff: "true" } },
   }, "review") !== undefined, "a malformed switched-off marker is refused");
   const rebuilt = buildOutcome(JSON.parse(JSON.stringify(skipped.outcome)), "review");
-  assert(rebuilt.directReviewSwitchedOff?.value === "1" &&
+  assert(rebuilt.directReviewSwitchedOff?.value === "0" &&
     JSON.stringify(rebuilt.directCertificate) === JSON.stringify(cert),
   "the durable outcome loader keeps the arm and certificate");
 
@@ -256,13 +256,13 @@ try {
     steps,
   };
   const loadedDurable = assertRunFile(durable, "switch-row");
-  assert(loadedDurable.steps[2]?.outcome?.directReviewSwitchedOff?.value === "1" &&
+  assert(loadedDurable.steps[2]?.outcome?.directReviewSwitchedOff?.value === "0" &&
     loadedDurable.steps[2]?.outcome?.directCertificate?.review.switchedOff === true,
   "the durable run record keeps the arm and certificate");
   assert.throws(() => assertRunFile({
     ...durable,
     steps: steps.map((step) => step.state === "review"
-      ? { ...step, outcome: { kind: "error", message: "failed" }, progress: { directReviewSwitchedOff: { name: DIRECT_REVIEW_SKIP_ENV, value: "1" } } }
+      ? { ...step, outcome: { kind: "error", message: "failed" }, progress: { directReviewSwitchedOff: { name: DIRECT_REVIEW_SKIP_ENV, value: "0" } } }
       : step),
   }, "dropped-error-arm"), /decided outcome/,
   "a saved arm cannot disappear from a decided error outcome");
@@ -285,7 +285,7 @@ try {
   assert(neededFromLog(errored).includes(DIRECT_REVIEW_SKIP_ENV),
     "an error after a recorded skip still discloses the arm");
 
-  for (const value of [undefined, "0", "", "arbitrary"] as const) {
+  for (const value of [undefined, "1", "", "arbitrary"] as const) {
     const ordinary = await runCase(value);
     assert(ordinary.children === 1, `${JSON.stringify(value)} runs the reviewer`);
     assert(ordinary.outcome?.directReviewSwitchedOff === undefined &&
@@ -298,7 +298,7 @@ try {
   assert(retired.children === 1, "the retired proof-review variable does not skip the review");
 
   let ready = 0;
-  const opted = await runCase("1", {
+  const opted = await runCase("0", {
     land: true,
     skipLanding: true,
     operatorDecision: true,
@@ -359,7 +359,7 @@ try {
     { land: true, operatorDecision: true },
   ] as CaseOpts[]) {
     let calls = 0;
-    const blocked = await runCase("1", {
+    const blocked = await runCase("0", {
       ...opts,
       readyPr: async () => {
         calls++;
@@ -402,7 +402,7 @@ try {
   );
 
   let revokedReady = 0;
-  const revokedReview = await runCase("1", {
+  const revokedReview = await runCase("0", {
     land: true,
     recordedArm: true,
     recordedLanding: true,
@@ -416,7 +416,7 @@ try {
     "a resumed revocation cannot mark a recorded skipped arm ready");
 
   let incompleteReady = 0;
-  const incomplete = await runCase("1", {
+  const incomplete = await runCase("0", {
     land: true,
     skipLanding: true,
     operatorDecision: true,
@@ -433,26 +433,26 @@ try {
       JSON.stringify(incomplete.outcome.directCertificate),
   "the incomplete skipped certificate survives the durable loader");
 
-  const failedDisclosure = await runCase("1", {
+  const failedDisclosure = await runCase("0", {
     reviewNote: async () => {
       throw new Error("forge unavailable");
     },
   });
   assert(failedDisclosure.threw !== undefined && failedDisclosure.outcome === undefined,
     "a failed skipped-review PR disclosure is not silent");
-  const missingDisclosure = await runCase("1", { omitReviewNote: true });
+  const missingDisclosure = await runCase("0", { omitReviewNote: true });
   assert(missingDisclosure.threw !== undefined && missingDisclosure.outcome === undefined,
     "a missing PR disclosure seam fails closed");
 
   const resumed = await runCase(undefined, { recordedArm: true });
-  assert(resumed.children === 0 && resumed.outcome?.directReviewSwitchedOff?.value === "1",
+  assert(resumed.children === 0 && resumed.outcome?.directReviewSwitchedOff?.value === "0",
     "a recorded arm is reused without reading the environment again");
 
   if (process.env[REVIEW_SWITCH_MUTANT_CHILD_ENV] !== "1") {
     const mutant = runReviewSwitchMutant();
     assert(mutant.error === undefined && mutant.status !== 0,
       `the real switch test fails on preparation that ignores the switch (${String(mutant.status)})`);
-    assert(mutant.output.includes("1 skips the reviewer dispatch"),
+    assert(mutant.output.includes("0 skips the reviewer dispatch"),
       "the mutant evidence names the skip row that failed");
   }
 } finally {

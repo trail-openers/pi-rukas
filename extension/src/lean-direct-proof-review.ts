@@ -33,7 +33,7 @@
  * provenCritical=C selfReview=true`: the reviewer is
  * the builder's model family, which a reading of its precision must know. The scratch tree is removed
  * on every arm that opens one; nothing it holds reaches the branch. `readDirectProofReviewSwitch`
- * reads `PI_ENSEMBLE_LEAN_DIRECT_REVIEW_SKIP` once when the review step starts; only `"1"` skips it.
+ * reads `PI_ENSEMBLE_LEAN_DIRECT_REVIEW_SKIP` once when the review step starts; only `"0"` skips it.
  *
  * A completed review is disclose-only: its proven HIGH/CRITICAL findings are reported and the head is
  * never moved; the certificate treats each as blocking, whatever the base says, unless three separate
