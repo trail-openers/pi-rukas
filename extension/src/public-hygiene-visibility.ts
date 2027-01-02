@@ -152,7 +152,7 @@ function namesHostedRepo(t: RepoTarget, host: string | undefined): boolean {
 
 /**
  * Asks whether a repository is private. `true` ONLY on a positive private
- * answer; a resolver that throws or hangs is treated as public (check).
+ * answer; a resolver that throws or hangs is unknown (check).
  */
 export type VisibilityFn = (target: RepoTarget) => Promise<boolean>;
 
@@ -411,7 +411,7 @@ async function bounded(ms: number, work: Promise<LookupOutcome>): Promise<Lookup
 
 /**
  * Ask `gh` whether OWNER/REPO is private. argv form, so the slug is one
- * argument and cannot carry a flag; any failure at all resolves `false`.
+ * argument and cannot carry a flag; only the exact boolean words are answers.
  */
 export async function ghVisibilityState(
   target: RepoTarget,
@@ -433,14 +433,16 @@ export async function ghVisibilityState(
   return "could-not-check";
 }
 
-/** The raw boolean lookup keeps its historical false-on-anything-else shape. */
+/** Boolean compatibility lookup; a non-answer is a failure, never public. */
 export async function ghVisibility(
   target: RepoTarget,
   exec: ExecFn,
   cwd: string,
   timeoutMs = VISIBILITY_TIMEOUT_MS,
 ): Promise<boolean> {
-  return (await ghVisibilityState(target, exec, cwd, timeoutMs)) === "private";
+  const state = await ghVisibilityState(target, exec, cwd, timeoutMs);
+  if (state === "could-not-check") throw new Error("invalid visibility response");
+  return state === "private";
 }
 
 /** Turn an invalid raw reply into a failed lookup for the stateful seam. */
@@ -450,7 +452,5 @@ async function ghVisibilityForState(
   cwd: string,
   timeoutMs: number,
 ): Promise<boolean> {
-  const state = await ghVisibilityState(target, exec, cwd, timeoutMs);
-  if (state === "could-not-check") throw new Error("invalid visibility response");
-  return state === "private";
+  return ghVisibility(target, exec, cwd, timeoutMs);
 }

@@ -350,16 +350,22 @@ await withEnv(denylistEnv, async () => {
     (await ghVisibility(target, ok("true\n"), dir)) === true,
     "the word true is a private repository",
   );
+  assert(
+    (await ghVisibility(target, ok("false\n"), dir)) === false,
+    "the word false is a confirmed public answer",
+  );
   for (const [stdout, label] of [
-    ["false\n", "the word false"],
     ["", "an empty body"],
     ["gh: command not found\n", "a usage banner on stdout"],
     ['{"private":true}\n', "a JSON body the --jq never reduced"],
   ] as const) {
-    assert(
-      (await ghVisibility(target, ok(stdout), dir)) === false,
-      `${label} is not a private answer`,
-    );
+    let rejected = false;
+    try {
+      await ghVisibility(target, ok(stdout), dir);
+    } catch {
+      rejected = true;
+    }
+    assert(rejected, `${label} rejects instead of becoming a public answer`);
   }
   const boom: ExecFn = (async () => {
     throw new Error("gh: not authenticated");

@@ -28,6 +28,7 @@ import {
   valueAfter,
 } from "./public-hygiene-operands.ts";
 import { commandPrefixLength, commandWord } from "./public-hygiene-prefix.ts";
+import { apiEndpoint } from "./public-hygiene-target-command.ts";
 import type { PublishScan, PublishText, ScanProblem } from "./public-hygiene-types.ts";
 
 /**
@@ -330,7 +331,7 @@ export function scanGhApi(argv: string[], cwd: string, scan: PublishScan): void 
   if (commandWord(argv) !== "gh" || argv[i] !== "api") return;
   const rest = argv.slice(i + 1);
   let method: string | undefined;
-  let endpoint = "";
+  const endpoint = apiEndpoint(argv) ?? "";
   let fields = 0;
   let inputs = 0;
   const texts: PublishText[] = [];
@@ -414,9 +415,7 @@ export function scanGhApi(argv: string[], cwd: string, scan: PublishScan): void 
         }
         k += v.used;
       }
-      continue;
     }
-    if (!w.startsWith("-") && endpoint === "") endpoint = w;
   }
   // gh api defaults to POST when it carries fields or an input body; an
   // explicit verb wins.

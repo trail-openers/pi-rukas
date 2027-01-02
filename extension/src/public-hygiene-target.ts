@@ -29,11 +29,13 @@ import { unwrap } from "./bash-destructive-write.ts";
 import { markPushWordsNormalized } from "./bash-redirects.ts";
 import { parseRemoteUrl } from "./forge-detect.ts";
 import { publishCommandLines } from "./public-hygiene-command.ts";
+import { multiplePublishSegments } from "./public-hygiene-multi-publish.ts";
 import { COMMIT_TREE_VERB } from "./public-hygiene-plumbing.ts";
 import { commandPrefixLength } from "./public-hygiene-prefix.ts";
 import { parsePushUrlTarget, pushRemoteName } from "./public-hygiene-remote.ts";
 import {
   apiEndpoint,
+  apiHostname,
   cleanSlug,
   repoFlag,
   targetFromEndpoint,
@@ -341,6 +343,9 @@ export async function resolveCommandTarget(
   } = {},
 ): Promise<Target> {
   let last: UnknownTarget = { reason: "the command names no repository" };
+  const lines = publishCommandLines(command, true);
+  const multiple = multiplePublishSegments(lines, opts.pushVerb);
+  if (multiple !== undefined) return multiple;
   // One read of a remote URL, through the injected seam when there is one and
   // through git when there is not. `ask` (which turns it into a Target) and
   // `withHost` (which only wants its host) both go through here, so a fixture
@@ -419,7 +424,7 @@ export async function resolveCommandTarget(
     };
   };
 
-  for (const words0 of publishCommandLines(command, true)) {
+  for (const words0 of lines) {
     if (words0.length === 0) continue;
     // The shared word pass removed redirects; keep literal refs literal for the
     // remote reader when it walks this argv.
@@ -434,10 +439,11 @@ export async function resolveCommandTarget(
       }
       if (noun === "api") {
         const endpoint = apiEndpoint(words0);
-        const t = endpoint === undefined ? undefined : targetFromEndpoint(endpoint);
+        const t =
+          endpoint === undefined ? undefined : targetFromEndpoint(endpoint, apiHostname(words0));
         if (t) return withHost(t, cwd, askUrl);
         if (endpoint !== undefined && /(?:^|\/)repos\//.test(endpoint)) {
-          const target = targetNameFromEndpoint(endpoint);
+          const target = targetNameFromEndpoint(endpoint, apiHostname(words0));
           last = {
             reason: "the gh api endpoint does not name a valid repository",
             ...(target === undefined ? {} : { target }),
