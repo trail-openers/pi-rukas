@@ -15,13 +15,13 @@ import { childHandles, registerChildHandle } from "./async-jobs-registry.ts";
 import { setOrchestratorActiveChild } from "./async-jobs.ts";
 import * as dispatchDeck from "./dispatch-deck.ts";
 import { type SteerSource, steerChild } from "./dispatch-steer.ts";
+import { type DirectProgressObserver, spawnWithDirectProgress } from "./lean/direct-progress.ts";
 import type { PiJsonEvent } from "./pi-event-shapes.ts";
 import type { RunningState } from "./progress.ts";
 import { adversarialChildBoundMs, isReviewerRole } from "./review-bounds.ts";
 import { type OnSlowCallback, feedSlowProgress, watchSlowDispatch } from "./slow-notice.ts";
 import { tighterBound } from "./spawn-child-bound.ts";
 import { unregisterKeyedChild } from "./spawn-kill.ts";
-import { spawnSpecialist } from "./spawn.ts";
 import type { DispatchResult } from "./types.ts";
 
 export type RunPhase = (
@@ -61,6 +61,7 @@ export type RunPhaseOpts = ReviewerBoundGraceOpt & {
   stallWindowMinutes?: number;
   budgetSignal?: AbortSignal;
   onProgress?: (state: RunningState) => void;
+  progress?: DirectProgressObserver;
 };
 
 /**
@@ -167,7 +168,8 @@ export function makeRunPhase(opts: RunPhaseOpts): RunPhase {
           killCause: "child-bound",
         };
       }
-      return await spawnSpecialist(
+      return await spawnWithDirectProgress(
+        { observer: opts.progress, identity: { role, tag, runId } },
         { role, prompt, cwd },
         {
           signal: kill.signal,

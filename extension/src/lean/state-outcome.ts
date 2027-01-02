@@ -30,6 +30,13 @@ import { prReadBackField } from "../lean-pr-read-back.ts";
 import { refusalFields } from "../lean-refusal-fields.ts";
 import { unpreparedFields } from "../lean-unprepared.ts";
 import { HANDOFF_CHANNELS } from "../work-driver-handoff-channel.ts";
+import {
+  childProgressField,
+  childProgressProblem,
+  liveChildField,
+  noChildSinceField,
+  noChildSinceProblem,
+} from "./progress-record.ts";
 import { derivedSpecProblem } from "./state-derived-spec.ts";
 import { validatedDispatches } from "./state-dispatches.ts";
 import { buildRedRecord } from "./state-outcome-gates.ts";
@@ -123,6 +130,10 @@ const OWNER_OF_FIELD: Readonly<Record<string, LeanState | readonly LeanState[]>>
   // The only steps that may name the channel they reported on.
   channel: REPORTING_STATES,
   dispatches: DISPATCH_STATES,
+  // The direct dispatcher is the only state that can name its in-flight child.
+  child: "direct",
+  liveChild: "direct",
+  noChildSince: "direct",
   // Only `ready` may record a derived contract: a step that never ran the deriving
   // child has no evidence for a contract no author wrote.
   derivedSpec: "ready",
@@ -277,6 +288,13 @@ export function outcomeProblem(oc: Record<string, unknown>, state?: LeanState): 
     ["labelAttempted", "labelApplied", "labelReason"].some((field) => oc[field] !== undefined)
   )
     return "outcome label fields are only recorded by a forge handback step";
+  const childProblem = childProgressProblem(oc.child);
+  if (childProblem !== undefined) return childProblem;
+  const liveChildProblem = childProgressProblem(oc.liveChild);
+  if (liveChildProblem !== undefined)
+    return liveChildProblem.replaceAll("outcome child", "outcome liveChild");
+  const childlessProblem = noChildSinceProblem(oc.noChildSince);
+  if (childlessProblem !== undefined) return childlessProblem;
   if (oc.personMerges !== undefined && oc.personMerges !== true)
     return "outcome personMerges must be true or absent";
   if (oc.ciNotRun !== undefined && (oc.ciNotRun !== true || oc.kind !== "red"))
@@ -376,6 +394,9 @@ export function buildOutcome(oc: Record<string, unknown>, state?: LeanState): Ou
     ...(oc.channel === "host" || oc.channel === "forge" ? { channel: oc.channel } : {}),
     ...(typeof oc.report === "string" ? { report: oc.report } : {}),
     ...rowsField(validatedDispatches(oc.dispatches)),
+    ...childProgressField(oc.child),
+    ...liveChildField(oc.liveChild),
+    ...noChildSinceField(oc.noChildSince),
     ...(isDirectHead(oc.directHead) ? { directHead: oc.directHead } : {}),
     // #2929 — the seeded adoption head survives the whitelist the loader runs every record
     // through, beside the kind that owns it (`adopted`, refused without it above).
