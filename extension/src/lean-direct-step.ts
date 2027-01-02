@@ -9,9 +9,9 @@ import { directGateFixPrompt, directGateFixSkip } from "./lean-direct-gate-fix-p
 import { directGateReserveMs, gateClock, gateWasCut } from "./lean-direct-gate-wall.ts";
 import { directFinisherPrompt, directPrompt, projectProtected } from "./lean-direct-prompt.ts";
 import {
-  directRecoveryDecision,
-  handoverHasUncommittedWork,
+  handOverDirect,
   readDirectHead,
+  recoverDirect,
   restoreDirectWork,
 } from "./lean-direct-recovery.ts";
 import { takenBackCollector } from "./lean-direct-taken-back.ts";
@@ -36,10 +36,8 @@ import { type TicketReviewRecord, reviewDirect } from "./lean-ticket-review.ts";
  */
 import type { BuildDispatch } from "./lean/build-types.ts";
 import type { BuildExec } from "./lean/build-types.ts";
-import { hasStashedWork, saveWork } from "./lean/keep-work.ts";
 import type { ensureSpecifyWorktreeWithProvision } from "./lean/specify-tree.ts";
 import { type BudgetArms, type DispatchUsageRow, dispatchUsageRow } from "./lean/step-budget.ts";
-import { NO_HOOKS } from "./lean/submodule-reads.ts";
 import { VerifyInfraError } from "./lean/verify-types.ts";
 import { tighterBound } from "./spawn-child-bound.ts";
 import { trace, traceWarn } from "./trace.ts";
@@ -238,8 +236,13 @@ export async function runDirectAttempt(
   let cut = false;
   let finisherTreeUncommitted = true;
   let checkpointAtHandover = false;
+  let handoverHead = "";
   if (childRoom() > 0) {
-    saved = await handOver();
+    const handover = await handOverDirect(exec, wt, ctx.issue, headBefore);
+    saved = handover.saved;
+    handoverHead = handover.head;
+    checkpointAtHandover = handover.checkpoint;
+    finisherTreeUncommitted = handover.treeUncommitted;
     if (killed()) return fell(DIRECT_FELL_KILLED);
     cut = !(await child(
       directFinisherPrompt({ ...brief, treeUncommitted: finisherTreeUncommitted }),
@@ -280,36 +283,6 @@ export async function runDirectAttempt(
     return deadlineMs - ctx.now() - directGateReserveMs(deadlineMs, ctx.now());
   }
 
-  /** The finisher takes over the first child's tree without undoing its checkpoint commits. The
-   *  private saved ref still protects the bytes if the finisher later resets or stashes the tree;
-   *  the final fold resets to the run base and makes one driver commit from the captured tree. */
-  async function handOver(): Promise<boolean> {
-    const git = (argv: string[]) =>
-      exec("git", {
-        argv: [...NO_HOOKS, ...argv],
-        cwd: wt,
-        timeout: 30_000,
-        maxBuffer: 1024 * 1024,
-      });
-    // A history the child rewrote is left as it is: the fold refuses it and falls through, as it
-    // does for any rewritten branch.
-    const onBase = await git(["merge-base", "--is-ancestor", headBefore, "HEAD"]).then(
-      () => true,
-      () => false,
-    );
-    if (!onBase) return false;
-    const handoverHead = await readDirectHead(exec, wt);
-    checkpointAtHandover = handoverHead !== "" && handoverHead !== headBefore;
-    finisherTreeUncommitted = await handoverHasUncommittedWork(exec, wt);
-    return saveWork(exec, wt, ctx.issue, headBefore).then(
-      () => true,
-      (err: unknown) => {
-        traceWarn(`lean/direct: ${(err as Error).message}`);
-        return false;
-      },
-    );
-  }
-
   /**
    * The room the round may take: the gate's own wall, which is the tightest bound any child of this visit
    * can be held to (#2760). A round bought after the gate spent the wall would be a child dispatched into
@@ -331,12 +304,8 @@ export async function runDirectAttempt(
   const foldAttempt = async (): Promise<DirectFoldOutcome> =>
     foldAt(headBefore, await changedSourceCount(exec, wt, headBefore, cfg.protectedPaths), true);
   const giveBack = (allCurrent = false): Promise<boolean> =>
-    restoreDirectWork(exec, wt, ctx.issue, headBefore, ctx.run.branch, allCurrent);
-  // A cut finisher may have its edits only in a stash; a finisher that ended by itself may have moved
-  // the change to other files. A checkpoint with some remaining changes also needs the partial-loss
-  // check: its other saved paths may have been restored to base by a directory checkout.
-  const stashed = saved && (await hasStashedWork(exec, wt, ctx.issue, headBefore));
-  const recovery = await directRecoveryDecision(
+    restoreDirectWork(exec, wt, ctx.issue, headBefore, ctx.run.branch, allCurrent, handoverHead);
+  const recovery = await recoverDirect(
     exec,
     wt,
     ctx.issue,
@@ -345,15 +314,15 @@ export async function runDirectAttempt(
     saved,
     checkpointAtHandover,
     cut,
-    stashed,
+    giveBack,
   );
   if (killed()) return fell(DIRECT_FELL_KILLED);
-  if (recovery.lost && (await giveBack(recovery.allCurrent))) saved = false;
+  if (recovery.restored) saved = false;
   if (killed()) return fell(DIRECT_FELL_KILLED);
   let attempt = await foldAttempt();
   if (killed()) return fell(DIRECT_FELL_KILLED);
   // The same for a finisher that emptied the tree or moved the branch off the base.
-  if (saved && !attempt.report?.files.length && (await giveBack())) {
+  if (saved && !attempt.report?.files.length && recovery.lost && (await giveBack())) {
     const again = await foldAttempt();
     if (again.report?.files.length) attempt = again;
   }

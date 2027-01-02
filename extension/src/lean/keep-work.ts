@@ -8,6 +8,7 @@
  */
 import type { ExecFn } from "../worktree.ts";
 import { changedSet, fields } from "./build-git.ts";
+import { filterCutRevert, pathDifferences } from "./keep-work-loss.ts";
 import { NO_HOOKS, SpecifyResetError, gitQuiet } from "./specify-reset.ts";
 
 const refOf = (issue: number): string => `refs/pi-rukas/lean-keep/lean-${String(issue)}`;
@@ -144,6 +145,7 @@ async function overlayCurrent(
   ref: string,
   run: (argv: string[]) => Promise<string>,
   allCurrent = false,
+  handoverHead?: string,
 ): Promise<string | undefined> {
   const saved = await savedPaths(exec, wt, base, ref);
   const now = new Set(await changedSet(exec, wt, base));
@@ -211,8 +213,9 @@ async function overlayCurrent(
       const untrackedRef = await read(exec, wt, ["rev-parse", "-q", "--verify", `${stash}^3`]);
       const hasUntracked = untrackedRef !== undefined && untrackedRef !== "";
       const touchedPaths = new Set<string>();
-      await addDiff(base, stash, touchedPaths);
-      await addDiff(base, `${stash}^2`, touchedPaths);
+      const parent = `${stash}^1`;
+      await addDiff(parent, stash, touchedPaths);
+      await addDiff(parent, `${stash}^2`, touchedPaths);
       if (hasUntracked) {
         for (const p of fields(await run(["ls-tree", "-r", "--name-only", "-z", `${stash}^3`])))
           touchedPaths.add(p);
@@ -227,31 +230,39 @@ async function overlayCurrent(
       const headEntry = await entry(headTree, p);
       const currentEntry = await entry(currentTree, p);
       let chosenTree = head !== base && headEntry !== baseEntry ? headTree : ref;
+      // At the handover HEAD, a clean current path can hide an uncommitted
+      // saved edit. Keep the saved bytes unless a newer stash replaces them.
+      if (
+        handoverHead !== undefined &&
+        handoverHead === head &&
+        ((currentEntry === headEntry && savedEntry !== headEntry) ||
+          (currentEntry === baseEntry && savedEntry !== baseEntry))
+      )
+        chosenTree = ref;
       // A different current edit is newer, but a revert to BASE is damage to
       // a checkpoint, not a newer concern. Keep the checkpoint in that case.
       if (currentEntry !== headEntry && (headEntry === baseEntry || currentEntry !== baseEntry))
         chosenTree = currentTree;
       if (currentEntry === headEntry) {
-        let newerHead = false;
         for (const { stash, hasUntracked, paths: touchedPaths } of stashData) {
           if (!touchedPaths.has(p)) continue;
           // A commit on HEAD after this stash and touching this path is newer than the stashed bytes,
           // including when that commit deliberately restored the path to its base bytes.
           if (await stashHasNewerHead(exec, wt, stash, head, p)) {
-            newerHead = true;
-            break;
+            chosenTree = headTree;
+            continue;
           }
+          const parentEntry = await entry(`${stash}^1`, p);
           const indexEntry = await entry(`${stash}^2`, p);
           const mainEntry = await entry(stash, p);
           const untrackedEntry = hasUntracked ? await entry(`${stash}^3`, p) : "";
           const touched =
-            mainEntry !== baseEntry ||
+            mainEntry !== parentEntry ||
             untrackedEntry !== "" ||
-            (mainEntry === baseEntry && indexEntry !== baseEntry);
+            (mainEntry === parentEntry && indexEntry !== parentEntry);
           if (touched)
             chosenTree = mainEntry === "" && untrackedEntry !== "" ? `${stash}^3` : stash;
         }
-        if (newerHead) chosenTree = headTree;
       }
       if ((await entry(chosenTree, p)) !== savedEntry) desired.set(p, chosenTree);
     }
@@ -264,16 +275,18 @@ async function overlayCurrent(
     const untrackedRef = await read(exec, wt, ["rev-parse", "-q", "--verify", `${stash}^3`]);
     const hasUntracked = untrackedRef !== undefined && untrackedRef !== "";
     for (const p of saved) {
-      const baseEntry = await entry(base, p);
+      const parentEntry = await entry(`${stash}^1`, p);
       const indexEntry = await entry(`${stash}^2`, p);
       const mainEntry = await entry(stash, p);
       const untrackedEntry = hasUntracked ? await entry(`${stash}^3`, p) : "";
       const touched =
-        mainEntry !== baseEntry ||
+        mainEntry !== parentEntry ||
         untrackedEntry !== "" ||
-        (mainEntry === baseEntry && indexEntry !== baseEntry);
-      if (touched && !(await stashHasNewerHead(exec, wt, stash, head, p)))
-        desired.set(p, mainEntry === "" && untrackedEntry !== "" ? `${stash}^3` : stash);
+        (mainEntry === parentEntry && indexEntry !== parentEntry);
+      if (touched) {
+        if (await stashHasNewerHead(exec, wt, stash, head, p)) desired.set(p, headTree);
+        else desired.set(p, mainEntry === "" && untrackedEntry !== "" ? `${stash}^3` : stash);
+      }
     }
   }
   for (const p of saved) {
@@ -288,7 +301,16 @@ async function overlayCurrent(
       const indexEntry = await entry(indexTree, p);
       const savedEntry = await entry(ref, p);
       const currentEntry = await entry(currentTree, p);
-      if (indexEntry === savedEntry && currentEntry !== indexEntry) desired.set(p, currentTree);
+      if (
+        indexEntry === savedEntry &&
+        currentEntry !== indexEntry &&
+        !(
+          handoverHead === head &&
+          currentEntry === (await entry(base, p)) &&
+          savedEntry !== (await entry(base, p))
+        )
+      )
+        desired.set(p, currentTree);
     }
   }
 
@@ -351,12 +373,34 @@ export async function lostWork(
   issue: number,
   base: string,
   checkpoint = false,
+  cutRevert = false,
 ) {
   if ((await visitOf(exec, wt, issue, base)) !== "saved") return false;
-  const saved = await savedPaths(exec, wt, base, refOf(issue));
+  const ref = refOf(issue);
+  const saved = await savedPaths(exec, wt, base, ref);
   if (saved.length === 0) return false;
   const now = new Set(await changedSet(exec, wt, base));
-  const missing = saved.filter((p) => !now.has(p)).length;
+  const head = await read(exec, wt, ["rev-parse", "HEAD"]);
+  if (head === undefined) return true;
+  const differences = (from: string) =>
+    pathDifferences((argv) => requiredRead(exec, wt, argv, ref), from, saved);
+  const fromSaved = await differences(ref);
+  const fromHead = await differences(head);
+  // A path can differ from base and still have lost its saved bytes: the
+  // finisher may have restored the older HEAD or base version over it.
+  let missingPaths = saved.filter((p) => !now.has(p) || (fromSaved.has(p) && !fromHead.has(p)));
+  if (cutRevert && missingPaths.length > 0) {
+    const filtered = await filterCutRevert(
+      (argv) => read(exec, wt, argv),
+      (argv) => requiredRead(exec, wt, argv, ref),
+      ref,
+      saved,
+      missingPaths,
+    );
+    if (filtered === undefined) return false;
+    missingPaths = filtered;
+  }
+  const missing = missingPaths.length;
   if (missing === 0) return false;
   if (missing === saved.length) return true;
   // A checkpoint at handover, or currently on HEAD, is saved work too. If a
@@ -402,12 +446,14 @@ export async function restoreWork(
   branch: string,
   preserveCurrent = false,
   allCurrent = false,
+  handoverHead?: string,
 ): Promise<boolean> {
   if ((await visitOf(exec, wt, issue, base)) !== "saved") return false;
   const ref = refOf(issue);
   const run = (argv: string[]) => requiredRead(exec, wt, argv, ref);
   let tree = ref;
-  if (preserveCurrent) tree = (await overlayCurrent(exec, wt, base, ref, run, allCurrent)) ?? ref;
+  if (preserveCurrent)
+    tree = (await overlayCurrent(exec, wt, base, ref, run, allCurrent, handoverHead)) ?? ref;
   for (const argv of [
     ["checkout", "-q", "-f", "-B", branch, base],
     ["clean", "-fdq"],

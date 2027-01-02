@@ -9,7 +9,7 @@ const EXTRA_REDIRECT_VARS = [
 const REDIRECT_VARS = [...GIT_LOCATION_VARS, ...EXTRA_REDIRECT_VARS];
 
 function assignmentPattern(names: readonly string[]): RegExp {
-  return new RegExp(`(?:^|[\\s;&|(])(?:${names.join("|")})(?==|[\\s;)&|]|$)`);
+  return new RegExp(`(?:^|[\\s;&|('\"])(?:${names.join("|")})(?==|[\\s;)&|]|$)`);
 }
 
 const locationAssignment = assignmentPattern(REDIRECT_VARS);

@@ -68,6 +68,9 @@ try {
   put("src/collision", "base collision\n");
   put("src/report.v1/a.ts", "report a\n");
   put("src/report.v1/b.ts", "report b\n");
+  put("foo", "root blob\n");
+  put("extension/foo/a.ts", "extension a\n");
+  put("extension/foo/b.ts", "extension b\n");
   git("add", "-A");
   git("commit", "-q", "-m", "base");
   put("src/mutant.ts", "checkpointed target\n");
@@ -142,6 +145,22 @@ try {
     ).unsafeCheckout !== undefined,
     "a subshell cd cannot change the outer restore path scope",
   );
+
+  put("extension/foo/a.ts", "unrelated extension a\n");
+  put("extension/foo/b.ts", "unrelated extension b\n");
+  check(git("cat-file", "-t", "HEAD:foo") === "blob", "the collision starts with a root blob");
+  check(
+    git("cat-file", "-t", "HEAD:extension/foo") === "tree",
+    "the -C target is a directory with unrelated edits",
+  );
+  check(
+    scanGitRestore("git -C extension checkout HEAD -- foo", wt).unsafeCheckout !== undefined,
+    "a -C checkout cannot mistake a root blob for its subdirectory target",
+  );
+  check(
+    scanGitRestore("git -C extension restore --source=HEAD -- foo", wt).unsafeRestore !== undefined,
+    "a -C restore cannot mistake a root blob for its subdirectory target",
+  );
 } finally {
   rmSync(root, { recursive: true, force: true });
 }
@@ -200,12 +219,17 @@ const refused = [
   "git checkout $REF -- src/a.ts",
   "cd $DIR && git checkout HEAD -- src/a.ts",
   "git -C $DIR checkout HEAD -- src/a.ts",
+  "git -C extension checkout HEAD -- AGENTS.md",
+  "git -C extension restore --source=HEAD -- AGENTS.md",
   "git --work-tree=$DIR checkout HEAD -- src/a.ts",
   "git -C . --work-tree /tmp checkout HEAD -- AGENTS.md",
   "git -c core.foo=bar clean -fd",
   "git checkout $(git rev-parse HEAD) -- src/a.ts",
   "git checkout `git rev-parse HEAD` -- src/a.ts",
   "bash -c 'git checkout $(git rev-parse HEAD) -- src/a.ts'",
+  "bash -c 'GIT_DIR=/other/.git git checkout HEAD -- AGENTS.md'",
+  "git switch --discard-changes main",
+  "git switch -f main",
   "git checkout HEAD --pathspec-from-file=- -- src/a.ts",
   "git restore --staged src/a.ts src/b.ts",
   "git restore --staged --pathspec-from-file=-",

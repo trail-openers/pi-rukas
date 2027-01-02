@@ -265,3 +265,162 @@ await withEnv(onGitEnv(), async () => {
     }
   }
 });
+
+await withEnv(onGitEnv(), async () => {
+  {
+    const recoveryRepo = originRepo({ files: { "src/a.ts": "base\n" } });
+    try {
+      const base = spawnGit(recoveryRepo.repoRoot, "rev-parse", "HEAD");
+      const result = await visit(recoveryRepo.repoRoot, base, {
+        first: { writes: {} },
+        finisher: {
+          writes: { "src/a.ts": "finisher checkpoint\n" },
+          commits: true,
+          git: [["checkout", base, "--", "src/a.ts"]],
+        },
+      });
+      assert.equal(result.kind, "delivered");
+      assert.equal(
+        spawnGit(recoveryRepo.repoRoot, "show", `${result.head}:src/a.ts`),
+        "finisher checkpoint",
+      );
+      console.log("✓ a finisher-only checkpoint survives a single-file revert");
+    } finally {
+      recoveryRepo.dispose();
+    }
+  }
+
+  {
+    const recoveryRepo = originRepo({
+      files: { "src/a.ts": "base a\n", "src/b.ts": "base b\n" },
+    });
+    try {
+      const base = spawnGit(recoveryRepo.repoRoot, "rev-parse", "HEAD");
+      const result = await visit(recoveryRepo.repoRoot, base, {
+        first: { writes: { "src/a.ts": "first a\n", "src/b.ts": "first b\n" } },
+        finisher: { writes: { "src/a.ts": "base a\n" }, throws: true },
+      });
+      assert.equal(result.kind, "delivered");
+      assert.equal(spawnGit(recoveryRepo.repoRoot, "show", `${result.head}:src/a.ts`), "first a");
+      assert.equal(spawnGit(recoveryRepo.repoRoot, "show", `${result.head}:src/b.ts`), "first b");
+      console.log("✓ a cut finisher cannot drop one of two saved paths");
+    } finally {
+      recoveryRepo.dispose();
+    }
+  }
+
+  {
+    const recoveryRepo = originRepo({ files: { "src/a.ts": "a = base\n" } });
+    try {
+      const base = spawnGit(recoveryRepo.repoRoot, "rev-parse", "HEAD");
+      const result = await visit(recoveryRepo.repoRoot, base, {
+        first: { writes: {} },
+        finisher: {
+          writes: {},
+          git: [
+            ["config", "--file", "src/a.ts", "a.value", "older stash"],
+            ["stash", "push", "-m", "older stash"],
+            ["config", "--file", "src/a.ts", "a.value", "head checkpoint"],
+            ["add", "-A"],
+            ["commit", "-q", "-m", "head checkpoint"],
+            ["config", "--file", "src/a.ts", "a.value", "newer stash"],
+            ["stash", "push", "-m", "newer stash"],
+          ],
+        },
+      });
+      assert.equal(result.kind, "delivered");
+      assert(
+        spawnGit(recoveryRepo.repoRoot, "show", `${result.head}:src/a.ts`).includes(
+          "value = newer stash",
+        ),
+      );
+      console.log("✓ a newer stash supersedes an older stash and its parent checkpoint");
+    } finally {
+      recoveryRepo.dispose();
+    }
+  }
+
+  {
+    const recoveryRepo = originRepo({ files: { "src/a.ts": "a = base\n" } });
+    try {
+      const base = spawnGit(recoveryRepo.repoRoot, "rev-parse", "HEAD");
+      const result = await visit(recoveryRepo.repoRoot, base, {
+        first: {
+          writes: { "src/a.ts": "a = committed\n" },
+          commits: true,
+          git: [["config", "--file", "src/a.ts", "a.value", "handover edit"]],
+        },
+        finisher: { writes: {}, git: [["checkout", base, "--", "src/a.ts"]] },
+      });
+      assert.equal(result.kind, "delivered");
+      assert(
+        spawnGit(recoveryRepo.repoRoot, "show", `${result.head}:src/a.ts`).includes(
+          "value = handover edit",
+        ),
+      );
+      console.log("✓ a base restore cannot replace handover edits with older HEAD bytes");
+    } finally {
+      recoveryRepo.dispose();
+    }
+  }
+
+  {
+    const recoveryRepo = originRepo({
+      files: { "src/a.ts": "a = base a\n", "src/b.ts": "b = base b\n" },
+    });
+    try {
+      const base = spawnGit(recoveryRepo.repoRoot, "rev-parse", "HEAD");
+      const result = await visit(recoveryRepo.repoRoot, base, {
+        first: {
+          writes: { "src/a.ts": "a = first a\n", "src/b.ts": "b = first b\n" },
+          commits: true,
+          git: [["config", "--file", "src/b.ts", "b.value", "handover edit"]],
+        },
+        finisher: { writes: {}, git: [["checkout", "HEAD", "--", "src/b.ts"]] },
+      });
+      assert.equal(result.kind, "delivered");
+      assert.equal(spawnGit(recoveryRepo.repoRoot, "show", `${result.head}:src/a.ts`), "a = first a");
+      assert(
+        spawnGit(recoveryRepo.repoRoot, "show", `${result.head}:src/b.ts`).includes(
+          "value = handover edit",
+        ),
+      );
+      console.log("✓ committed checkpoints cannot mask an uncommitted handover edit");
+    } finally {
+      recoveryRepo.dispose();
+    }
+  }
+
+  {
+    const recoveryRepo = originRepo({ files: { "src/a.ts": "[a]\n\tvalue = base\n" } });
+    try {
+      const base = spawnGit(recoveryRepo.repoRoot, "rev-parse", "HEAD");
+      const result = await visit(recoveryRepo.repoRoot, base, {
+        first: { writes: {} },
+        finisher: {
+          writes: {},
+          git: [
+            ["config", "--file", "src/a.ts", "a.value", "older stash"],
+            ["stash", "push", "-m", "older stash"],
+            ["config", "--file", "src/a.ts", "a.value", "head checkpoint"],
+            ["add", "-A"],
+            ["commit", "-q", "-m", "head checkpoint"],
+            ["config", "--file", "src/a.ts", "a.value", "base"],
+            ["add", "-A"],
+            ["stash", "push", "-m", "newer revert stash"],
+            ["config", "--file", "src/after.txt", "a.b", "c"],
+          ],
+        },
+      });
+      assert.equal(result.kind, "delivered");
+      assert(
+        spawnGit(recoveryRepo.repoRoot, "show", `${result.head}:src/a.ts`).includes(
+          "value = base",
+        ),
+      );
+      console.log("✓ a newer stash can revert a path to its base bytes");
+    } finally {
+      recoveryRepo.dispose();
+    }
+  }
+});
