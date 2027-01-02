@@ -21,6 +21,8 @@ import { type DirectTakenBack, takenBackLines } from "../lean-direct-taken-back.
 import { WITHHELD } from "../lean-public-words.ts";
 import { ticketReviewDisclosure } from "../lean-ticket-review.ts";
 import { UNPREPARED_SENTENCE } from "../lean-unprepared.ts";
+import type { RequiredOutputCheck, RequiredOutputItem } from "../required-output-types.ts";
+import { requiredOutputEvidenceLines } from "./required-output-evidence.ts";
 import type { SpecSource } from "./spec-for.ts";
 import type { PiSpec } from "./spec.ts";
 import type { PreexistingTierRecord } from "./state-outcome-maps.ts";
@@ -92,6 +94,9 @@ export interface PublishBodyInput {
   /** The protected paths the direct step's folds took back (#3269): one "Taken back" line under
    *  "Verification", so the person who owns those files learns the child changed them. */
   takenBack?: DirectTakenBack;
+  /** Declaration and selected report evidence for the required-output disclosure. */
+  requiredOutputs?: readonly RequiredOutputItem[];
+  requiredOutputEvidence?: RequiredOutputCheck;
 }
 
 /**
@@ -120,11 +125,16 @@ export function withheldInput(o: PublishBodyInput): PublishBodyInput {
             ]),
           ),
         }),
-    spec: { ...o.spec, criteria: o.spec.criteria.map((c) => ({ ...c, text: WITHHELD })) },
+    spec: {
+      ...o.spec,
+      criteria: o.spec.criteria.map((c) => ({ ...c, text: WITHHELD })),
+    },
     ...(ready === undefined ? {} : { ready: [WITHHELD] }),
     ...(ticketReview === undefined
       ? {}
-      : { ticketReview: { ...ticketReview, left: [WITHHELD], why: undefined } }),
+      : {
+          ticketReview: { ...ticketReview, left: [WITHHELD], why: undefined },
+        }),
   };
 }
 
@@ -237,6 +247,11 @@ export function publishBody(o: PublishBodyInput): string {
   lines.push("", "## Verification");
   lines.push(`- head: not verified (draft)${directGreen === undefined ? "" : `: ${directGreen}`}`);
   lines.push(reviewLine(o.head, o.reviewedHead));
+  const requiredOutputLines = requiredOutputEvidenceLines(
+    o.requiredOutputs,
+    o.requiredOutputEvidence,
+  );
+  if (requiredOutputLines.length > 0) lines.push("", ...requiredOutputLines);
   if (o.preexistingFailures !== undefined)
     lines.push("", ...preexistingLines(o.preexistingFailures));
   if (o.notConfigured === true) lines.push(`- ${UNPREPARED_SENTENCE}`);

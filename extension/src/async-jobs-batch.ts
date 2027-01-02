@@ -128,7 +128,11 @@ async function settleBatch(
     const anyFailed = memberResults.some(
       (m) =>
         "failed" in m.result ||
-        (m.result.requiredOutputCheck === undefined ? !m.result.ok : !dispatchReportDone(m.result)),
+        (m.requiredOutputs === undefined &&
+        m.result.requiredOutputCheck === undefined &&
+        m.result.requiredOutputs === undefined
+          ? !m.result.ok
+          : !dispatchReportDone(m.result)),
     );
     // #1389 — every read of a member's `usage` is a read of UNTRUSTED data a
     // child produced, so the whole pre-report block sits in its own try: a
@@ -190,20 +194,26 @@ export function startBatch(
   input: StartBatchInput,
 ): { batchId: string; jobIds: string[] } {
   for (const member of input.members) validateRequiredOutputs(member.requiredOutputs);
-  const changedFileMembers = input.members.filter((member) =>
-    member.requiredOutputs?.some((item) => verificationOf(item) === "changed-files"),
+  const derivedMembers = input.members.filter((member) =>
+    member.requiredOutputs?.some((item) => verificationOf(item) !== undefined),
   );
-  if (changedFileMembers.length > 0) {
+  if (derivedMembers.length > 0) {
     const roots = input.members.map((member) => requiredOutputRepositoryRoot(member.cwd));
-    for (const member of changedFileMembers) {
+    for (const member of derivedMembers) {
       const root = requiredOutputRepositoryRoot(member.cwd);
       if (roots.filter((candidate) => candidate === root).length > 1)
         throw new Error(
-          "changed-files required outputs cannot be verified for parallel members sharing a repository; use separate worktrees",
+          "harness-derived required outputs cannot be verified for parallel members sharing a repository; use separate worktrees",
         );
     }
   }
-  const outputStates = input.members.map((member) => requiredOutputState(member));
+  const outputStates = input.members.map((member) => {
+    const { requiredOutputBase: _base, requiredOutputBaseline: _baseline, ...clean } = member;
+    return requiredOutputState({
+      ...clean,
+      requiredOutputs: member.requiredOutputs,
+    });
+  });
   // An empty batch would never settle (no member completes the orchestrator), so
   // it would hold its pending slot forever. Refuse it up-front.
   if (input.members.length === 0) {
@@ -381,15 +391,24 @@ export function startBatch(
           (result) => {
             if (memberState.killedBySetupFailure) return;
             // #916 — the settle outcome for the live view (member finished).
-            const done = m.requiredOutputs === undefined ? result.ok : dispatchReportDone(result);
+            const hasRequiredReport =
+              m.requiredOutputs !== undefined ||
+              result.requiredOutputCheck !== undefined ||
+              result.requiredOutputs !== undefined;
+            const done = hasRequiredReport ? dispatchReportDone(result) : result.ok;
             releaseBatchMember(
               jobId,
               memberSlow.stop,
-              m.requiredOutputs === undefined ? "finished" : done ? "finished" : "failed",
+              hasRequiredReport && !done ? "failed" : "finished",
               memberState,
             );
             sessionAutosave.recordOutcome(done);
-            memberResults.push({ jobId, label: m.label, result });
+            memberResults.push({
+              jobId,
+              label: m.label,
+              result,
+              ...(m.requiredOutputs === undefined ? {} : { requiredOutputs: m.requiredOutputs }),
+            });
           },
           (err: Error) => {
             if (memberState.killedBySetupFailure) return;

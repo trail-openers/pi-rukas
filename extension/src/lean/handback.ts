@@ -22,13 +22,15 @@ import {
 } from "../lean-handback-cause.ts";
 import { landHeldCause } from "../lean-land-review.ts";
 import { unpreparedLines } from "../lean-unprepared.ts";
+import type { RequiredOutputCheck, RequiredOutputItem } from "../required-output-types.ts";
 import { assertSafeRef } from "../worktree-loss.ts";
 import { isBaseConflictReason } from "./ci-base-conflict.ts";
 import type { HandlerCtx } from "./engine.ts";
 import { handbackHeads, newestDecidedWorkStep } from "./handback-heads.ts";
 import { originBranchHead } from "./handback-rewind.ts";
 import { type RecordedPr, recordedPrLine, unaskedPr } from "./recorded-pr.ts";
-import type { Outcome, Step } from "./state.ts";
+import { requiredOutputEvidenceLines } from "./required-output-evidence.ts";
+import { type Outcome, type Step, newestDecided } from "./state.ts";
 import { fenceText } from "./text-fence.ts";
 
 /** A reason line long enough to be a wall is not a comment a human reads. */
@@ -139,6 +141,8 @@ export function handbackBody(
     heads?: Heads;
     /** Individually clipped rows to render beside, rather than inside, the bounded reason. */
     findingRows?: readonly string[];
+    requiredOutputs?: readonly RequiredOutputItem[];
+    requiredOutputEvidence?: RequiredOutputCheck;
   },
 ): string {
   // The rows are already bounded individually; this fence must not clip the list as a whole.
@@ -151,6 +155,9 @@ export function handbackBody(
     "### What was attempted",
     "",
     fenceText(opts.needed, REASON_CLIP),
+    ...(opts.requiredOutputs === undefined
+      ? []
+      : ["", ...requiredOutputEvidenceLines(opts.requiredOutputs, opts.requiredOutputEvidence)]),
     ...(findingText === "" ? [] : ["", fenceText(findingText, findingText.length)]),
     "",
     "### Inspect further",
@@ -249,6 +256,7 @@ export async function handbackOutcome(
       : headFacts(ctx.steps, originHead, noHeadReason ?? NOTHING_MOVED);
     const { render } = facts;
     const findingRows = directFindingRows(ctx.steps);
+    const directOutcome = newestDecided(ctx.steps, "direct")?.outcome;
     const inlineNeeded = neededFromLog(ctx.steps, onOrigin);
     // Keep the ordinary comment byte-for-byte when it fits. Only a wall of individually clipped
     // rows moves to its own fence, so the ordinary reason clip cannot erase later findings.
@@ -262,6 +270,12 @@ export async function handbackOutcome(
       pr: await recorded,
       ...(render ? { heads: facts } : {}),
       ...(separateFindings ? { findingRows } : {}),
+      ...(ctx.run.requiredOutputs === undefined
+        ? {}
+        : { requiredOutputs: ctx.run.requiredOutputs }),
+      ...(directOutcome?.requiredOutputEvidence === undefined
+        ? {}
+        : { requiredOutputEvidence: directOutcome.requiredOutputEvidence }),
     });
     // First, so no clip of the report cuts it.
     body = [...unpreparedLines(ctx.steps), body].join("\n");
@@ -299,7 +313,10 @@ export async function handbackOutcome(
       ...labelFields,
       ...(facts.shippedHead === undefined
         ? {}
-        : { shippedHead: facts.shippedHead, shippedVerified: facts.shippedVerified }),
+        : {
+            shippedHead: facts.shippedHead,
+            shippedVerified: facts.shippedVerified,
+          }),
     };
   } catch (err) {
     // The run ends here either way; the record says whether anyone was told.

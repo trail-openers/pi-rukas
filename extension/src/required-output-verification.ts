@@ -8,7 +8,7 @@ import {
   lstatSync,
   mkdtempSync,
   openSync,
-  readFileSync,
+  readSync,
   readlinkSync,
   realpathSync,
   rmSync,
@@ -62,13 +62,32 @@ function repositoryRoot(cwd: string): string {
   return git(["rev-parse", "--show-toplevel"], cwd).trim();
 }
 
+function hasGitMetadata(cwd: string): boolean {
+  let ancestor = path.resolve(cwd);
+  while (true) {
+    try {
+      lstatSync(path.join(ancestor, ".git"));
+      return true;
+    } catch (err) {
+      if ((err as { code?: unknown }).code !== "ENOENT") return true;
+    }
+    const parent = path.dirname(ancestor);
+    if (parent === ancestor) return false;
+    ancestor = parent;
+  }
+}
+
 /** The repository identity used to reject ambiguous parallel verification. */
 export function requiredOutputRepositoryRoot(cwd?: string): string {
   const where = cwd ?? process.cwd();
   try {
     return repositoryRoot(where);
-  } catch {
-    return path.resolve(where);
+  } catch (err) {
+    // A standalone directory has no repository to probe. Once Git metadata
+    // exists, however, a git error is evidence failure, never a reason to
+    // redirect verification to a different directory.
+    if (!hasGitMetadata(where)) return path.resolve(where);
+    throw err;
   }
 }
 
@@ -109,6 +128,32 @@ export function captureRequiredOutputBase(
   }
 }
 
+const MAX_VERIFICATION_BYTES = 1024 * 1024;
+
+function boundedFdBytes(fd: number, file: string): Buffer {
+  const stat = fstatSync(fd);
+  if (!stat.isFile() || stat.size > MAX_VERIFICATION_BYTES)
+    throw new Error(`verification file is not a bounded regular file: ${file}`);
+  const buffer = Buffer.alloc(stat.size + 1);
+  let used = 0;
+  while (used < buffer.length) {
+    const count = readSync(fd, buffer, used, buffer.length - used, null);
+    if (count === 0) break;
+    used += count;
+  }
+  if (used > stat.size) throw new Error(`verification file grew during read: ${file}`);
+  return buffer.subarray(0, used);
+}
+
+function boundedFileBytes(file: string): Buffer {
+  const fd = openSync(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+  try {
+    return boundedFdBytes(fd, file);
+  } finally {
+    closeSync(fd);
+  }
+}
+
 function fingerprint(cwd: string, rel: string): string {
   const root = realpathSync(cwd);
   const file = path.resolve(cwd, rel);
@@ -121,7 +166,7 @@ function fingerprint(cwd: string, rel: string): string {
   const real = realpathSync(file);
   if (real !== root && !real.startsWith(`${root}${path.sep}`))
     throw new Error(`path resolves outside the dispatch tree: ${rel}`);
-  const hash = createHash("sha256").update(readFileSync(file)).digest("hex");
+  const hash = createHash("sha256").update(boundedFileBytes(file)).digest("hex");
   return `file:${stat.mode & 0o777}:${hash}`;
 }
 
@@ -149,8 +194,14 @@ export function captureRequiredOutputBaseline(
     const root = repositoryRoot(spec.cwd ?? process.cwd());
     const gitDir = git(["rev-parse", "--absolute-git-dir"], root).trim();
     const gitStat = statSync(gitDir);
+    const gitMetadata = path.join(root, ".git");
+    const gitMetadataStat = lstatSync(gitMetadata);
     const tracked = git(["diff", "--no-renames", "--name-only", "-z", head], root);
+    // Do not let the child's .git/info/exclude or global exclude rules hide a
+    // new file. The pre-child fingerprint set makes ignored pre-existing files
+    // stable while every new untracked path remains visible.
     const untracked = git(["ls-files", "--others", "--exclude-standard", "-z"], root);
+    const allUntracked = git(["ls-files", "--others", "-z"], root);
     const files = Object.create(null) as Record<string, string>;
     for (const rel of new Set([...outputPaths(tracked), ...outputPaths(untracked)]))
       files[rel] = fingerprintOrAbsent(root, rel);
@@ -160,6 +211,9 @@ export function captureRequiredOutputBaseline(
       root,
       gitDir,
       gitDirIdentity: `${gitStat.dev}:${gitStat.ino}`,
+      gitMetadata,
+      gitMetadataIdentity: `${gitMetadataStat.dev}:${gitMetadataStat.ino}`,
+      untracked: outputPaths(allUntracked),
     };
   } catch {
     return null;
@@ -206,7 +260,10 @@ function changedFiles(
   if (
     baseline.root === undefined ||
     baseline.gitDir === undefined ||
-    baseline.gitDirIdentity === undefined
+    baseline.gitDirIdentity === undefined ||
+    baseline.gitMetadata === undefined ||
+    baseline.gitMetadataIdentity === undefined ||
+    baseline.untracked === undefined
   )
     throw new Error("the pre-child repository identity could not be captured");
   if (base !== undefined && base !== baseline.head)
@@ -221,27 +278,53 @@ function changedFiles(
   const gitStat = statSync(gitDir);
   if (`${gitStat.dev}:${gitStat.ino}` !== baseline.gitDirIdentity)
     throw new Error("the dispatch git metadata was replaced during the child");
+  const metadataStat = lstatSync(baseline.gitMetadata);
+  if (`${metadataStat.dev}:${metadataStat.ino}` !== baseline.gitMetadataIdentity)
+    throw new Error("the dispatch worktree git file was replaced during the child");
   const temporary = mkdtempSync(path.join(tmpdir(), "required-output-index-"));
   const index = path.join(temporary, "index");
   let tracked: string;
   let untracked: string;
+  let allUntracked: string;
+  let committed = "";
   try {
     // Never read the child's index: a fresh base index makes commits, dirty
     // files and skip-worktree masks visible to the same harness-owned diff.
     pinnedGit(["read-tree", at], root, gitDir, index);
     tracked = pinnedGit(["diff", "--no-renames", "--name-only", "-z", at], root, gitDir, index);
+    const currentHead = pinnedGit(["rev-parse", "HEAD"], root, gitDir).trim();
+    if (currentHead !== at)
+      committed = pinnedGit(
+        ["diff", "--no-renames", "--name-only", "-z", at, currentHead],
+        root,
+        gitDir,
+      );
     untracked = pinnedGit(
       ["ls-files", "--others", "--exclude-standard", "-z"],
       root,
       gitDir,
       index,
     );
+    allUntracked = pinnedGit(["ls-files", "--others", "-z"], root, gitDir, index);
   } finally {
     rmSync(temporary, { recursive: true, force: true });
   }
-  const current = new Set([...outputPaths(tracked), ...outputPaths(untracked)]);
+  const committedPaths = new Set(outputPaths(committed));
+  const baselineUntracked = new Set(baseline.untracked);
+  const visibleUntracked = new Set(outputPaths(untracked));
+  const additionalUntracked = outputPaths(allUntracked).filter(
+    (rel) =>
+      !baselineUntracked.has(rel) || visibleUntracked.has(rel) || baseline.files[rel] !== undefined,
+  );
+  const current = new Set([
+    ...outputPaths(tracked),
+    ...committedPaths,
+    ...visibleUntracked,
+    ...additionalUntracked,
+  ]);
   const candidates = new Set([...current, ...Object.keys(baseline.files)]);
   return [...candidates].filter((rel) => {
+    if (committedPaths.has(rel)) return true;
     const before = baseline.files[rel];
     return before === undefined || before !== fingerprintOrAbsent(root, rel);
   });
@@ -259,36 +342,11 @@ function lineCount(text: string): number {
   return lines - (/(?:\r\n|\n|\r)$/.test(text) ? 1 : 0);
 }
 
-const MAX_LINE_COUNT_BYTES = 1024 * 1024;
-
 function fileLineCount(item: Exclude<RequiredOutputItem, string>, cwd: string): number {
   if (item.path === undefined) throw new Error(`line-count output ${item.name} has no path`);
-  let root: string;
-  try {
-    root = repositoryRoot(cwd);
-  } catch (err) {
-    // Standalone directories are supported, but a git error inside a worktree
-    // must not silently redirect the read to a same-named file in a subdirectory.
-    let ancestor = path.resolve(cwd);
-    let gitMetadata = false;
-    while (true) {
-      try {
-        lstatSync(path.join(ancestor, ".git"));
-        gitMetadata = true;
-        break;
-      } catch (metadataErr) {
-        if ((metadataErr as { code?: unknown }).code !== "ENOENT") {
-          gitMetadata = true;
-          break;
-        }
-      }
-      const parent = path.dirname(ancestor);
-      if (parent === ancestor) break;
-      ancestor = parent;
-    }
-    if (gitMetadata) throw err;
-    root = path.resolve(cwd);
-  }
+  // Standalone directories are supported; a git error inside a worktree must
+  // never redirect the read to a same-named file in a subdirectory.
+  const root = requiredOutputRepositoryRoot(cwd);
   const file = path.resolve(root, item.path);
   if (file !== root && !file.startsWith(`${root}${path.sep}`))
     throw new Error(`line-count path escapes the repository: ${item.path}`);
@@ -301,10 +359,7 @@ function fileLineCount(item: Exclude<RequiredOutputItem, string>, cwd: string): 
     throw new Error(`line-count path is not a regular file: ${item.path}`);
   const fd = openSync(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
   try {
-    const stat = fstatSync(fd);
-    if (!stat.isFile() || stat.size > MAX_LINE_COUNT_BYTES)
-      throw new Error(`line-count file is not a bounded regular file: ${item.path}`);
-    return lineCount(readFileSync(fd, "utf8"));
+    return lineCount(boundedFdBytes(fd, item.path).toString("utf8"));
   } finally {
     closeSync(fd);
   }

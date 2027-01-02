@@ -1,4 +1,5 @@
 /** Declaration validation and the fixed final-report contract rendered into a brief. */
+import { scanReportMarkdown } from "./report-markdown.ts";
 import { labelKey, nameOf } from "./required-output-sections.ts";
 import type {
   RequiredOutputDeclarationObject,
@@ -43,10 +44,24 @@ export function validateRequiredOutputs(value: unknown): RequiredOutputItem[] | 
       name !== name.trim() ||
       name.length > MAX_NAME ||
       /[\p{Cc}\u2028\u2029]/u.test(name) ||
-      name.startsWith("#")
+      name.startsWith("#") ||
+      name.includes("`")
     )
       throw new Error(`requiredOutputs item name is invalid: ${JSON.stringify(name)}`);
+    const rendered = scanReportMarkdown(`## ${name}`)[0];
+    if (
+      rendered?.heading?.level !== 2 ||
+      rendered.visible === "" ||
+      labelKey(rendered.heading.name) !== labelKey(name)
+    )
+      throw new Error(
+        `requiredOutputs item name cannot be rendered as one heading: ${JSON.stringify(name)}`,
+      );
     const key = labelKey(name);
+    if (key === "required report sections")
+      throw new Error(
+        `requiredOutputs item name is reserved for the fixed contract: ${JSON.stringify(name)}`,
+      );
     if (seen.has(key))
       throw new Error(`requiredOutputs contains duplicate item ${JSON.stringify(name)}`);
     seen.add(key);
@@ -153,7 +168,9 @@ export function requiredOutputContract(declaration: readonly RequiredOutputItem[
       ? "The harness derives every declared item itself; no child-supplied section is required."
       : "Your final report MUST contain one top-level heading for every child-claimed item, followed by non-empty content. Use exactly these heading lines; do not put them inside code fences, quotes, lists, tables or indented blocks:",
     "",
-    ...claimed.map((item) => `## ${nameOf(item)}`),
+    // Keep the examples inert in the brief itself: an echoed contract must
+    // not manufacture live headings which the report checker could count.
+    ...claimed.map((item) => `- \`## ${nameOf(item)}\``),
     ...(verified.length === 0
       ? []
       : [
@@ -172,10 +189,11 @@ export function withRequiredOutputContract(spec: DispatchSpec): DispatchSpec {
   const declaration = validateRequiredOutputs(spec.requiredOutputs);
   if (declaration === undefined) return spec;
   const contract = requiredOutputContract(declaration);
+  const { requiredOutputBase: _base, requiredOutputBaseline: _baseline, ...clean } = spec;
+  const fresh = { ...clean, requiredOutputs: declaration };
   return {
-    ...spec,
-    requiredOutputs: declaration,
-    ...requiredOutputState(spec),
+    ...fresh,
+    ...requiredOutputState(fresh),
     prompt: spec.prompt.endsWith(contract) ? spec.prompt : `${spec.prompt}\n\n${contract}`,
   };
 }

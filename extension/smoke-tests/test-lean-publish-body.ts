@@ -89,7 +89,11 @@ function bodyOf(o: Omit<Partial<PublishBodyInput>, "spec"> & { spec: PiSpec }): 
 
 // --------------------------------------------- closing keyword / forge transport
 for (const draft of [true, false]) {
-  const body = bodyOf({ spec: spec("test"), draft, specBlock: "```text\nspec\n```" });
+  const body = bodyOf({
+    spec: spec("test"),
+    draft,
+    specBlock: "```text\nspec\n```",
+  });
   const ls = lines(body);
   assert(
     ls.filter((line) => line === "Closes #1").length === 1 &&
@@ -101,10 +105,7 @@ for (const draft of [true, false]) {
 for (const forge of ["github", "gitlab"] as const) {
   const body = bodyOf({ spec: spec("test") });
   const created = prCreateCmd(forge, "title", "lean/issue-1", body);
-  const sent =
-    forge === "gitlab"
-      ? created.argv?.[created.argv.indexOf("-d") + 1]
-      : body;
+  const sent = forge === "gitlab" ? created.argv?.[created.argv.indexOf("-d") + 1] : body;
   assert(
     sent?.split("\n").filter((line) => line === "Closes #1").length === 1,
     `${forge} MR/PR create carries the standalone Closes #1 line`,
@@ -147,8 +148,7 @@ for (const forge of ["github", "gitlab"] as const) {
   });
   const row = lines(body)[6] ?? "";
   assert(
-    row.startsWith("| AC1 | t | command |") &&
-      row.endsWith("| not executed (command) |"),
+    row.startsWith("| AC1 | t | command |") && row.endsWith("| not executed (command) |"),
     `publishBody renders the row in the promised column order, and never calls an unrun command criterion green (${JSON.stringify(row)})`,
   );
   assert(
@@ -241,7 +241,12 @@ for (const forge of ["github", "gitlab"] as const) {
       entries: [
         row({ at: 1, headSha: old }),
         // A newer round that reviewed nothing must not stand in for the review.
-        row({ at: 2, detail: "REVIEW_INCOMPLETE", passed: false, headSha: "d".repeat(40) }),
+        row({
+          at: 2,
+          detail: "REVIEW_INCOMPLETE",
+          passed: false,
+          headSha: "d".repeat(40),
+        }),
         row({ at: 3, branch: "lean/issue-999", headSha: "e".repeat(40) }),
       ],
     }),
@@ -256,9 +261,32 @@ for (const forge of ["github", "gitlab"] as const) {
       `(r2) publish prints the branch's last completed lens review beside the pushed head (got ${line ?? r.threw?.message})`,
     );
   } finally {
-    if (prev === undefined) delete process.env.PI_ENSEMBLE_REVIEW_LEDGER_FILE;
+    if (prev === undefined) Reflect.deleteProperty(process.env, "PI_ENSEMBLE_REVIEW_LEDGER_FILE");
     else process.env.PI_ENSEMBLE_REVIEW_LEDGER_FILE = prev;
   }
+}
+
+{
+  const body = bodyOf({
+    spec: spec("test"),
+    requiredOutputs: ["Gate table", { name: "Changed files", verify: "changed-files", paths: [] }],
+    requiredOutputEvidence: {
+      status: "complete",
+      present: ["Gate table", "Changed files"],
+      missing: [],
+      empty: [],
+      failed: [],
+      checks: [
+        { name: "Gate table", section: "present", verification: "claimed" },
+        { name: "Changed files", section: "present", verification: "verified" },
+      ],
+    },
+  });
+  assert(
+    body.includes("Gate table: child-claimed (presence only)") &&
+      body.includes("Changed files: harness-verified"),
+    "the PR labels mixed required-output claims and harness evidence separately",
+  );
 }
 
 for (const dir of ROOTS) {

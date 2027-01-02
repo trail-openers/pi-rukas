@@ -46,6 +46,7 @@ import {
 } from "./lean/step-budget.ts";
 import { VerifyInfraError } from "./lean/verify-types.ts";
 import { validateRequiredOutputs } from "./required-output-contract.ts";
+import type { RequiredOutputCheck } from "./required-output-types.ts";
 import { finalizeRequiredOutputs, requiredOutputReaskForDispatch } from "./required-outputs.ts";
 import { tighterBound } from "./spawn-child-bound.ts";
 import { trace, traceWarn } from "./trace.ts";
@@ -106,6 +107,7 @@ export async function runDirectAttempt(
   spec: import("./lean/spec.ts").PiSpec,
 ): Promise<DirectVerdict> {
   const rows: DispatchUsageRow[] = [];
+  let requiredOutputEvidence: RequiredOutputCheck | undefined;
   const requiredOutputs = ctx.requiredOutputs ?? ctx.run.requiredOutputs ?? deps.requiredOutputs;
   validateRequiredOutputs(requiredOutputs);
   const killed = (): boolean => directKilled(ctx.signal);
@@ -124,6 +126,7 @@ export async function runDirectAttempt(
     ...takenBack.field(),
     ...(rows.length === 0 ? {} : { dispatches: rows }),
     ...requiredOutputVerdictFields(rows),
+    ...(requiredOutputEvidence === undefined ? {} : { requiredOutputEvidence }),
   });
   if (killed()) return fell(DIRECT_FELL_KILLED);
   // Asked BEFORE anyone is bought. The edge that entered `direct` already billed the round this
@@ -173,10 +176,10 @@ export async function runDirectAttempt(
    *  left on the tree is still folded. False for a child that died or was cut. */
   async function child(prompt: string, share?: number, bound?: number): Promise<boolean> {
     if (killed()) return false;
-    const budget = deps.arm(cfg.buildRow, share);
-    if (killed()) return false;
-    const signal = combinedSignal(ctx.signal, budget.opts.signal);
     try {
+      const budget = deps.arm(cfg.buildRow, share);
+      if (killed()) return false;
+      const signal = combinedSignal(ctx.signal, budget.opts.signal);
       const childSpec = directDispatchSpec("developer", prompt, wt, requiredOutputs);
       const dispatchOpts = {
         writeFence: directWriteFence(wt, ctx.repoRoot, ctx.issue),
@@ -197,10 +200,12 @@ export async function runDirectAttempt(
         },
       );
       rows.push(...dispatchUsageRows(result));
+      requiredOutputEvidence = result.requiredOutputCheck ?? result.requiredOutputs;
       budget.fired(result);
       return result.ok && result.stopReason !== "length";
     } catch (err) {
       died ??= err as Error;
+      requiredOutputEvidence = undefined;
       if (requiredOutputs !== undefined) rows.push(requiredOutputErrorRow(requiredOutputs));
       traceWarn(
         `lean/direct: the child in ${wt} ended without an answer (${(err as Error).message})`,
@@ -469,5 +474,6 @@ export async function runDirectAttempt(
     ...(ticketReview === undefined ? {} : { ticketReview }),
     ...takenBack.field(),
     ...(rows.length === 0 ? {} : { dispatches: rows }),
+    ...(requiredOutputEvidence === undefined ? {} : { requiredOutputEvidence }),
   };
 }

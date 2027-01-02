@@ -1,13 +1,15 @@
 import path from "node:path";
 import { dispatchReportDone, requiredOutputReportIncomplete } from "./dispatch-report-done.ts";
 import {
+  hasExplicitRequiredOutputFailure,
   isExplicitReportCut,
   isTruncatedNarration,
   looksLikeRequiredOutputCompletion,
 } from "./report-completeness.ts";
-import { requiredOutputContract, validateRequiredOutputs } from "./required-output-contract.ts";
+import { validateRequiredOutputs } from "./required-output-contract.ts";
 import { requiredOutputReask } from "./required-output-reask.ts";
 import type { RequiredOutputReaskOptions } from "./required-output-reask.ts";
+import { withoutRequiredOutputContract } from "./required-output-report-text.ts";
 import { nameOf, readRequiredOutputSection } from "./required-output-sections.ts";
 import type {
   RequiredOutputBaseline,
@@ -52,7 +54,15 @@ export {
 
 type ReportResult = Pick<
   DispatchResult,
-  "text" | "ok" | "stopReason" | "killCause" | "errorStop" | "exitCode" | "usage" | "textFromStderr"
+  | "text"
+  | "ok"
+  | "stopReason"
+  | "killCause"
+  | "errorStop"
+  | "exitCode"
+  | "usage"
+  | "textFromStderr"
+  | "requiredOutputCheck"
 >;
 
 /** A declared report that could not be finalized still names every item it owes. */
@@ -72,6 +82,7 @@ export function requiredOutputFinalizationFailure(
     missing: entries.filter((entry) => !entry.derived).map((entry) => entry.name),
     empty: [],
     failed: [],
+    finalizationError: String(err),
     checks: entries.map((entry) => ({
       name: entry.name,
       section: entry.derived ? "present" : "missing",
@@ -79,28 +90,33 @@ export function requiredOutputFinalizationFailure(
       problem: String(err),
     })),
   };
+  let preserved: DispatchResult;
+  try {
+    preserved = { ...original };
+  } catch {
+    preserved = {
+      role: role ?? original?.role ?? "developer",
+      ok: false,
+      text: "",
+      toolUses: [],
+      ms: 0,
+      exitCode: null,
+    };
+  }
   return {
+    ...preserved,
     role: role ?? original?.role ?? "developer",
     ok: false,
-    text: "",
-    toolUses: [],
-    ms: 0,
-    exitCode: 1,
     requiredOutputCheck: check,
     requiredOutputs: check,
   };
 }
 
-function withoutRequiredOutputContract(text: string, items: readonly RequiredOutputItem[]): string {
-  return text
-    .replace(/\r\n|\r/g, "\n")
-    .split(requiredOutputContract(items))
-    .join("\n");
-}
-
 function cutOff(result: ReportResult): boolean {
   if (result.textFromStderr === true || isExplicitReportCut(result)) return true;
+  if (result.requiredOutputCheck?.finalizationError !== undefined) return false;
   const text = result.text ?? "";
+  if (hasExplicitRequiredOutputFailure(text)) return false;
   return (
     !looksLikeRequiredOutputCompletion(text) || isTruncatedNarration(text, result.usage?.turns ?? 0)
   );
@@ -133,12 +149,15 @@ export function checkRequiredOutputs(
       verification: verified ? "not-verified" : "claimed",
     });
   }
+  const cut = cutOff(result);
+  const reportFailed = hasExplicitRequiredOutputFailure(result.text ?? "");
   return {
-    status: cutOff(result) ? "truncated" : missing.length > 0 ? "missing" : "complete",
+    status: cut ? "truncated" : reportFailed || missing.length > 0 ? "missing" : "complete",
     present,
     missing,
     empty,
     failed: [],
+    ...(reportFailed ? { reportFailed: true } : {}),
     checks,
   };
 }
@@ -152,6 +171,7 @@ function failedNames(check: RequiredOutputCheck): string[] {
     ...check.missing,
     ...check.empty,
     ...check.failed,
+    ...(check.reportFailed === true ? (check.checks ?? []).map((row) => row.name) : []),
     ...(check.verification ?? []).filter((row) => row.status === "failed").map((row) => row.name),
     ...(check.checks ?? [])
       .filter((row) => row.section !== "present" || row.verification === "not-verified")
@@ -170,6 +190,10 @@ export function requiredOutputReportLine(result: DispatchResult): string {
   if (!check) return "";
   const suffix = failedNames(check).length > 0 ? ` — ${failedNames(check).join(", ")}` : "";
   const reask = reaskSuffix(check);
+  if (check.finalizationError !== undefined)
+    return `REQUIRED OUTPUTS: finalization failed${suffix}${reask}`;
+  if (check.reportFailed === true)
+    return `REQUIRED OUTPUTS: complete report, not delivered${suffix}${reask}`;
   if (check.status === "truncated" || cutOff(result))
     return `REQUIRED OUTPUTS: cut off${suffix}${reask}`;
   if (requiredOutputReportIncomplete(check) || failedNames(check).length > 0) {
@@ -201,7 +225,7 @@ function continuationRan(outcome: RequiredOutputReaskResult): boolean {
   if (outcome.ran !== undefined) return outcome.ran;
   return (
     outcome.ok ||
-    !["no-session", "no-write-fence", "unverified-role", "spawn-failed"].includes(
+    !["no-session", "no-write-fence", "unverified-role", "spawn-failed", "aborted"].includes(
       outcome.reason ?? "",
     )
   );
@@ -314,7 +338,7 @@ async function finalizeRequiredOutputsValidated(
     let outcome: RequiredOutputReaskResult;
     try {
       outcome = await opts.reask(result, items, opts.signal);
-      if (opts.signal?.aborted) outcome = { ok: false, reason: "aborted", ran: true };
+      if (opts.signal?.aborted) outcome = { ...outcome, ok: false, reason: "aborted" };
     } catch (err) {
       outcome = { ok: false, reason: (err as Error).message };
     }
@@ -350,6 +374,11 @@ async function finalizeRequiredOutputsValidated(
         if (outcome.stopReason !== undefined) result.stopReason = outcome.stopReason;
         else if (!["spawn-failed"].includes(outcome.reason ?? "")) result.stopReason = "length";
       }
+      check = checkRequiredOutputs(result, items);
+    }
+    if (opts.signal?.aborted) {
+      result.killCause = "abort";
+      result.stopReason = "aborted";
       check = checkRequiredOutputs(result, items);
     }
   }
@@ -436,9 +465,10 @@ export function requiredOutputJobFields(
   const declaration = validateRequiredOutputs(spec.requiredOutputs);
   if (declaration === undefined) return {};
   const reask = opts.writeFence === undefined ? undefined : requiredOutputReask(spec, opts);
+  const { requiredOutputBase: _base, requiredOutputBaseline: _baseline, ...clean } = spec;
   return {
     requiredOutputs: declaration,
     ...(reask === undefined ? {} : { reask }),
-    ...requiredOutputState(spec),
+    ...requiredOutputState({ ...clean, requiredOutputs: declaration }),
   };
 }

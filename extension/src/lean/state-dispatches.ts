@@ -100,6 +100,23 @@ export function isCount(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }
 
+function dispatchRowConsistencyProblem(row: Record<string, unknown>): string | undefined {
+  if (
+    row.ok === true &&
+    (row.requiredOutputIncomplete === true ||
+      row.requiredOutputCutOff === true ||
+      row.requiredOutputFailed === true)
+  )
+    return "an incomplete or cut-off required-output row cannot be ok";
+  if (
+    Array.isArray(row.missingRequiredOutputs) &&
+    row.missingRequiredOutputs.length > 0 &&
+    row.requiredOutputIncomplete !== true
+  )
+    return "missing required-output names require requiredOutputIncomplete";
+  return undefined;
+}
+
 /**
  * Why a `dispatches` array is not a cost record this run may report, or undefined.
  *
@@ -146,6 +163,8 @@ export function dispatchesProblem(value: unknown): string | undefined {
         row.missingRequiredOutputs.some((name) => !isLine(name, 200)))
     )
       return `outcome dispatches[${String(i)}].missingRequiredOutputs must be a string[] of names`;
+    const consistency = dispatchRowConsistencyProblem(row);
+    if (consistency !== undefined) return `outcome dispatches[${String(i)}]: ${consistency}`;
   }
   return undefined;
 }
@@ -173,6 +192,7 @@ export function validatedDispatches(value: unknown): DispatchUsageRow[] {
         row.missingRequiredOutputs.some((name) => !isLine(name, 200)))
     )
       continue;
+    if (dispatchRowConsistencyProblem(row) !== undefined) continue;
     const u = row.usage as Record<string, unknown>;
     // Each count is RE-DERIVED from the check rather than cast: `isUsageRow` already proved all six
     // are non-negative safe integers.

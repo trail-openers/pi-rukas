@@ -171,6 +171,9 @@ async function directOutcomeInner(ctx: HandlerCtx, deps: DirectStepDeps): Promis
       ...(verdict.missingRequiredOutputs === undefined
         ? {}
         : { missingRequiredOutputs: verdict.missingRequiredOutputs }),
+      ...(verdict.requiredOutputEvidence === undefined
+        ? {}
+        : { requiredOutputEvidence: verdict.requiredOutputEvidence }),
     };
   await closeVisit(deps.exec, wt, issue);
   // Children that could not run are the engine's crash to report, with what was spent on them.
@@ -197,6 +200,9 @@ async function directOutcomeInner(ctx: HandlerCtx, deps: DirectStepDeps): Promis
       ...(verdict.missingRequiredOutputs === undefined
         ? {}
         : { missingRequiredOutputs: verdict.missingRequiredOutputs }),
+      ...(verdict.requiredOutputEvidence === undefined
+        ? {}
+        : { requiredOutputEvidence: verdict.requiredOutputEvidence }),
       ...(verdict.attempts === undefined ? {} : { attempts: verdict.attempts }),
     };
 
@@ -214,6 +220,9 @@ async function directOutcomeInner(ctx: HandlerCtx, deps: DirectStepDeps): Promis
     ...(verdict.missingRequiredOutputs === undefined
       ? {}
       : { missingRequiredOutputs: verdict.missingRequiredOutputs }),
+    ...(verdict.requiredOutputEvidence === undefined
+      ? {}
+      : { requiredOutputEvidence: verdict.requiredOutputEvidence }),
     // The direct gate's reading, recorded on THIS step as disclosure. `verifiedHead` is
     // deliberately NOT set: that field is the land gate's certificate and only `verify` issues it.
     ...(v === undefined ? {} : { directVerify: buildDirectVerify(v) }),

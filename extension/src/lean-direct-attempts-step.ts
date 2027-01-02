@@ -19,6 +19,8 @@
  */
 import path from "node:path";
 import { execWithSignal } from "./exec-cancel.ts";
+import { dispatchAttemptReport } from "./lean-direct-attempt-dispatch.ts";
+import { attemptPrompt } from "./lean-direct-attempt-prompt.ts";
 import {
   type AttemptSnapshot,
   differingPaths,
@@ -42,7 +44,6 @@ import {
 import { DIRECT_FELL_KILLED, combinedSignal, directKilled } from "./lean-direct-cancel.ts";
 import { directSourceRoots, directTestFileProblem } from "./lean-direct-fold.ts";
 import { directGateReserveMs } from "./lean-direct-gate-wall.ts";
-import { protectedPromptBlock } from "./lean-direct-prompt.ts";
 import { closeScratch, openScratch } from "./lean-direct-proof-review-tree.ts";
 import { usableRunner } from "./lean-direct-proof-runner.ts";
 import {
@@ -59,70 +60,26 @@ import { personMergedPaths } from "./lean-land-grant.ts";
 import { entryAt } from "./lean/build-capture.ts";
 import { changedSet, headSha } from "./lean/build-git.ts";
 import { normaliseBuild } from "./lean/build-normalise.ts";
-import { TEST_RUNNER_PLACEHOLDER } from "./lean/config.ts";
 import { handoffAllowanceMs } from "./lean/deadline.ts";
-import { leanIssueSection } from "./lean/issue-prose.ts";
 import { foldProtectedPredicate } from "./lean/protected-globs.ts";
-import { criteriaBlock } from "./lean/spec-blocks.ts";
 import type { PiSpec } from "./lean/spec.ts";
 import { CaptureBudget } from "./lean/specify-capture.ts";
 import { type Proof, TEST_TIMEOUT_MS, runTestFile } from "./lean/specify-proof.ts";
 import { resetWorktreeToBase } from "./lean/specify-reset.ts";
 import {
   type DispatchUsageRow,
-  directDispatchSpec,
   dispatchUsageRow,
-  dispatchUsageRows,
-  requiredOutputErrorRow,
   requiredOutputFailure,
   requiredOutputFoldBlocked,
   requiredOutputVerdictFields,
 } from "./lean/step-budget.ts";
-import { requiredOutputContract } from "./required-output-contract.ts";
-import type { RequiredOutputItem } from "./required-output-types.ts";
-import { finalizeRequiredOutputs, requiredOutputReaskForDispatch } from "./required-outputs.ts";
+import type { RequiredOutputCheck } from "./required-output-types.ts";
 import { trace, traceWarn } from "./trace.ts";
 
 /** Why the step fell through when no attempt left a non-test change. */
 export const ATTEMPTS_FELL_EMPTY = "no attempt left a change";
 
-/** The brief of one attempt: the ticket, where it works, and that tests are part of the change. */
-export function attemptPrompt(o: {
-  issue: number;
-  spec: PiSpec;
-  worktree: string;
-  testRunner?: string;
-  issueBody?: string;
-  /** The project's own protected globs (`.pi/work.json` `lean.protectedPaths`), named beside the
-   *  built-ins so a session does not spend itself on an edit the fold reverts (#3269). */
-  protectedPaths?: readonly string[];
-  requiredOutputs?: readonly RequiredOutputItem[];
-}): string {
-  const protectedLine = protectedPromptBlock(o.protectedPaths);
-  const issueSection = leanIssueSection(o.issueBody, undefined, o.spec.problem);
-  return [
-    `Issue #${String(o.issue)}.`,
-    "",
-    "## The problem",
-    "",
-    o.spec.problem,
-    "",
-    ...(issueSection === "" ? [] : [issueSection, ""]),
-    "## The acceptance criteria",
-    "",
-    criteriaBlock(o.spec),
-    "",
-    "## What to do",
-    "",
-    `Your working directory \`${o.worktree}\` holds the code. Make the change the issue asks for, and add tests for it that fail without your change and pass with it, in the project's own test location and naming style.`,
-    o.testRunner === undefined
-      ? "Use whatever command runs this repository's tests."
-      : `The project runs one test file with \`${o.testRunner}\` — the literal \`${TEST_RUNNER_PLACEHOLDER}\` is replaced by the file's path.`,
-    "Leave your work in the working directory. Do not push, and do not open a pull request.",
-    ...(protectedLine === "" ? [] : [protectedLine]),
-    ...(o.requiredOutputs === undefined ? [] : ["", requiredOutputContract(o.requiredOutputs)]),
-  ].join("\n");
-}
+export { attemptPrompt } from "./lean-direct-attempt-prompt.ts";
 
 /** One attempt after its session: its tree, its captured bytes, and what it changed there. */
 interface Attempt extends AttemptSplit {
@@ -199,17 +156,25 @@ export async function runAttempts(
   const numbers = Array.from({ length: ATTEMPT_COUNT }, (_, i) => i + 1);
   const cross = tree("cross");
   const rows: DispatchUsageRow[] = [];
+  const rowsByAttempt = new Map<number, DispatchUsageRow[]>();
+  const checksByAttempt = new Map<number, RequiredOutputCheck>();
   const requiredOutputs = ctx.requiredOutputs ?? ctx.run.requiredOutputs ?? deps.requiredOutputs;
   const exec = execWithSignal(deps.exec, ctx.signal);
   // The protected paths the commit's fold took back (#3269), said on either verdict.
   let takenBack: string[] = [];
   const takenBackField = () => (takenBack.length === 0 ? {} : { takenBack });
-  const fell = (reason: string, attempts?: AttemptsRecord): DirectVerdict => ({
+  const fell = (
+    reason: string,
+    attempts?: AttemptsRecord,
+    selected?: readonly DispatchUsageRow[],
+    evidence?: RequiredOutputCheck,
+  ): DirectVerdict => ({
     kind: "fell-through",
-    reason: requiredOutputFailure(rows) ?? reason,
+    reason: requiredOutputFailure(rows, selected) ?? reason,
     ...takenBackField(),
     ...(rows.length === 0 ? {} : { dispatches: rows }),
-    ...requiredOutputVerdictFields(rows),
+    ...requiredOutputVerdictFields(rows, selected),
+    ...(evidence === undefined ? {} : { requiredOutputEvidence: evidence }),
     ...(attempts === undefined ? {} : { attempts }),
   });
   if (directKilled(ctx.signal)) return fell(DIRECT_FELL_KILLED);
@@ -261,41 +226,39 @@ export async function runAttempts(
           ...(signal === undefined ? {} : { signal }),
           extraArgs: ["--no-skills"],
         };
-        const spec = directDispatchSpec(
-          "developer",
-          attemptPrompt({
-            issue: ctx.issue,
-            spec: o.spec,
-            worktree: dir,
-            ...(cfg.testRunner === undefined ? {} : { testRunner: cfg.testRunner }),
-            ...(deps.issueBody === undefined ? {} : { issueBody: deps.issueBody }),
-            ...(cfg.protectedPaths === undefined ? {} : { protectedPaths: cfg.protectedPaths }),
-            ...(requiredOutputs === undefined ? {} : { requiredOutputs }),
-          }),
-          dir,
-          requiredOutputs,
-        );
-        const result = await deps
-          .dispatch(spec, dispatchOpts)
-          .then((raw) =>
-            finalizeRequiredOutputs(requiredOutputs, raw, {
-              cwd: dir,
-              base: spec.requiredOutputBase,
-              baseline: spec.requiredOutputBaseline,
-              signal,
-              reask: requiredOutputReaskForDispatch(spec, dispatchOpts, deps.workCycleTrust),
+        const { result, error } = await dispatchAttemptReport(
+          {
+            dispatch: deps.dispatch,
+            opts: dispatchOpts,
+            prompt: attemptPrompt({
+              issue: ctx.issue,
+              spec: o.spec,
+              worktree: dir,
+              ...(cfg.testRunner === undefined ? {} : { testRunner: cfg.testRunner }),
+              ...(deps.issueBody === undefined ? {} : { issueBody: deps.issueBody }),
+              ...(cfg.protectedPaths === undefined ? {} : { protectedPaths: cfg.protectedPaths }),
+              ...(requiredOutputs === undefined ? {} : { requiredOutputs }),
             }),
-          )
-          .catch((err: unknown) => {
-            if (requiredOutputs !== undefined) rows.push(requiredOutputErrorRow(requiredOutputs));
-            trace(
-              `lean/direct attempts: attempt ${String(n)} dispatch rejected: ${errorMessage(err)}`,
-            );
-            return undefined;
-          });
+            cwd: dir,
+            ...(requiredOutputs === undefined ? {} : { declaration: requiredOutputs }),
+            signal,
+            workCycleTrust: deps.workCycleTrust,
+          },
+          (resultRows) => {
+            rows.push(...resultRows);
+            rowsByAttempt.set(n, [...(rowsByAttempt.get(n) ?? []), ...resultRows]);
+          },
+        );
+        if (error !== undefined) {
+          trace(
+            `lean/direct attempts: attempt ${String(n)} dispatch rejected: ${errorMessage(error)}`,
+          );
+          return none;
+        }
         if (result === undefined) return none;
         const row = dispatchUsageRow(result);
-        rows.push(...dispatchUsageRows(result));
+        const check = result.requiredOutputCheck ?? result.requiredOutputs;
+        if (check !== undefined) checksByAttempt.set(n, check);
         if (directKilled(ctx.signal)) return { ...none, tokens: row.usage.output };
         const found = await changedSet(deps.exec, dir, base).catch((err: unknown) => {
           trace(
@@ -327,7 +290,6 @@ export async function runAttempts(
       }),
     );
     if (directKilled(ctx.signal)) return fell(DIRECT_FELL_KILLED);
-    if (requiredOutputFoldBlocked(rows)) return fell(ATTEMPTS_FELL_EMPTY);
 
     // The cross-check: every cell gets a fresh clone, so no earlier cell's bytes or outputs remain.
     const cell = async (tests: Attempt, change?: Attempt): Promise<Cell> => {
@@ -404,7 +366,10 @@ export async function runAttempts(
     trace(
       `lean/direct attempts: ${judged.rows.map((r) => `${String(r.n)}:${r.changed ? (r.sound ? "sound" : "unsound") : "empty"}/${String(r.passed)}`).join(" ")} — pick ${String(judged.pick)} (${judged.agreement})`,
     );
-    if (pick === undefined) return fell(ATTEMPTS_FELL_EMPTY, record);
+    if (pick === undefined) return fell(ATTEMPTS_FELL_EMPTY, record, rows);
+    const selectedRows = rowsByAttempt.get(pick.n) ?? [];
+    if (requiredOutputFoldBlocked(rows, selectedRows))
+      return fell(ATTEMPTS_FELL_EMPTY, record, selectedRows, checksByAttempt.get(pick.n));
     record.pick = pick.n;
     record.supportFiles = pick.support.length;
     if (pick.support.length > 0) record.supportPaths = recordPaths(pick.support);
@@ -483,7 +448,8 @@ export async function runAttempts(
       };
     }
     if (directKilled(ctx.signal)) return fell(DIRECT_FELL_KILLED, record);
-    if (requiredOutputFoldBlocked(rows)) return fell(ATTEMPTS_FELL_EMPTY, record);
+    if (requiredOutputFoldBlocked(rows, selectedRows))
+      return fell(ATTEMPTS_FELL_EMPTY, record, selectedRows, checksByAttempt.get(pick.n));
     return {
       kind: "delivered",
       head,
@@ -491,6 +457,9 @@ export async function runAttempts(
       ...takenBackField(),
       dispatches: rows,
       attempts: record,
+      ...(checksByAttempt.get(pick.n) === undefined
+        ? {}
+        : { requiredOutputEvidence: checksByAttempt.get(pick.n) }),
     };
   } finally {
     cleanupScratches([cross, ...numbers.map((n) => tree(`attempt-${String(n)}`))]);

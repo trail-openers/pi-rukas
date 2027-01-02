@@ -29,6 +29,7 @@ import {
 } from "./async-jobs-report.ts";
 import { dispatchReportDone } from "./dispatch-report-done.ts";
 import { gateIntegrityReport } from "./gate-integrity.ts";
+import type { RequiredOutputItem } from "./required-output-types.ts";
 import { requiredOutputReportLine } from "./required-outputs.ts";
 import type { DispatchResult } from "./types.ts";
 
@@ -40,6 +41,8 @@ export interface BatchReportInput {
     jobId: string;
     label: string;
     result: DispatchResult | { failed: true; error: string };
+    /** Declaration used by the batch done check; never rendered as child prose. */
+    requiredOutputs?: readonly RequiredOutputItem[];
     /** #1015 — pre-computed git-state line for developer/ops members. */
     gitLine?: string;
   }>;

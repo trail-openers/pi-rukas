@@ -27,6 +27,8 @@ export const REQUIRED_OUTPUT_SUMMARY = "Task complete: required outputs delivere
 const COMPLETION_MARKER_RE = /task complete|\bstatus:|all tests pass|offline gate/i;
 const REQUIRED_COMPLETION_MARKER_RE =
   /^(?:task complete\b|status\s*:|all tests pass(?:ed)?\b|offline gate\b)/i;
+const REPORT_FAILURE_WORDS =
+  /\b(?:fail|failed|failure|error|aborted|timeout|incomplete|missing|empty|refused)\b|not\s+(?:complete|completed|delivered|verified)/iu;
 
 /**
  * True when the final text contains a completion marker. Matched on the
@@ -42,46 +44,42 @@ export function looksLikeCompletion(text: string): boolean {
   return COMPLETION_MARKER_RE.test(text);
 }
 
+/** Whether a visible status/summary line explicitly says delivery failed. */
+function explicitFailureLine(marker: string): boolean {
+  if (!/^(?:status\s*:|task complete\b|required outputs\s*:)/iu.test(marker)) return false;
+  return REPORT_FAILURE_WORDS.test(marker);
+}
+
+/** Explicit unsuccessful status is distinct from a report with no summary. */
+export function hasExplicitRequiredOutputFailure(text: string): boolean {
+  return scanReportMarkdown(text).some(
+    (line) => line.visible !== "" && explicitFailureLine(line.visible.trim()),
+  );
+}
+
 /**
  * A required-output completion marker must be visible Markdown, not prose in a
  * table, section, fence, quote, HTML block or indented code block. The fixed
- * trailing summary is accepted after sections; other positive markers retain
- * the established top-level report shape, while explicit failure/missing
- * statements can never count as completion.
+ * trailing summary and the established positive status shapes are accepted
+ * after sections; explicit failure/missing statements can never count as
+ * completion, regardless of word order.
  */
 export function looksLikeRequiredOutputCompletion(text: string): boolean {
   if (!text || !text.trim()) return false;
-  let section = false;
   let complete = false;
-  let failed = false;
   for (const line of scanReportMarkdown(text)) {
-    if (line.heading !== undefined) {
-      section = line.heading.level >= 2;
-      continue;
-    }
-    if (/^\s/u.test(line.visible)) continue;
-    const marker = line.visible.trimEnd();
+    if (line.visible === "" || /^\s/u.test(line.visible)) continue;
+    const marker = line.visible.trim();
     if (marker === "") continue;
-    if (
-      /required outputs\s+(?:missing|empty|not verified|not delivered|not completed|incomplete)/iu.test(
-        marker,
-      ) ||
-      /^(?:status\s*:|task complete\b).*(?:failed|failure|error|aborted|timeout|incomplete|not delivered|not completed|not verified|refused)/iu.test(
-        marker,
-      )
-    )
-      failed = true;
+    if (explicitFailureLine(marker)) return false;
     if (
       marker === REQUIRED_OUTPUT_SUMMARY ||
-      /^task complete\s*:\s*required outputs delivered\.?$/iu.test(marker)
-    ) {
+      /^task complete\s*:\s*required outputs delivered\.?$/iu.test(marker) ||
+      REQUIRED_COMPLETION_MARKER_RE.test(marker)
+    )
       complete = true;
-      continue;
-    }
-    if (!REQUIRED_COMPLETION_MARKER_RE.test(marker)) continue;
-    if (!section) complete = true;
   }
-  return complete && !failed;
+  return complete;
 }
 
 /** Whether the process itself ended in an explicit cut, independently of prose. */

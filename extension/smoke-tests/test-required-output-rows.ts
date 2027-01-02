@@ -1,8 +1,14 @@
 #!/usr/bin/env bun
 /** Lean dispatch rows and required-output ownership records. */
 import { describeOutcome } from "../src/async-jobs-report.ts";
+import { dispatchesProblem } from "../src/lean/state-dispatches.ts";
 import { buildOutcome, outcomeProblem } from "../src/lean/state-outcome.ts";
-import { dispatchUsageRow, requiredOutputFailure } from "../src/lean/step-budget.ts";
+import {
+  dispatchUsageRow,
+  requiredOutputFailure,
+  requiredOutputFoldBlocked,
+  requiredOutputVerdictFields,
+} from "../src/lean/step-budget.ts";
 import type { DispatchResult } from "../src/types.ts";
 
 let exit = 0;
@@ -113,6 +119,63 @@ const result = (text: string, over: Partial<DispatchResult> = {}): DispatchResul
   assert(
     row.requiredOutputIncomplete === true && row.requiredOutputCutOff === true,
     "a stale complete check cannot hide a report with no completion marker",
+  );
+}
+
+{
+  const incomplete = dispatchUsageRow(
+    result("Task complete", {
+      requiredOutputCheck: {
+        status: "missing",
+        present: [],
+        missing: ["Gate table"],
+        empty: [],
+        failed: [],
+      },
+    }),
+  );
+  const recovered = dispatchUsageRow(
+    result("Task complete\n\n## Gate table\npassed", {
+      requiredOutputCheck: {
+        status: "complete",
+        present: ["Gate table"],
+        missing: [],
+        empty: [],
+        failed: [],
+        checks: [{ name: "Gate table", section: "present", verification: "claimed" }],
+      },
+    }),
+  );
+  assert(
+    !requiredOutputFoldBlocked([incomplete, recovered]),
+    "a later complete finisher report is not blocked by the first miss",
+  );
+  assert(
+    requiredOutputFoldBlocked([incomplete, recovered], [incomplete]),
+    "an explicitly selected incomplete attempt remains blocked",
+  );
+  assert(
+    requiredOutputVerdictFields([incomplete, recovered])?.missingRequiredOutputs === undefined,
+    "recovery does not carry stale missing-item evidence",
+  );
+  assert(
+    requiredOutputFailure([incomplete, recovered]) === undefined,
+    "a recovered report has no required-output failure reason",
+  );
+  assert(
+    dispatchesProblem([{ ...incomplete, ok: true }]) !== undefined,
+    "the durable loader refuses an ok row with an incomplete report",
+  );
+  assert(
+    dispatchesProblem([
+      {
+        ...incomplete,
+        ok: false,
+        requiredOutputIncomplete: undefined,
+        missingRequiredOutputs: ["Gate table"],
+      },
+    ]) !== undefined,
+    "the durable loader refuses missing names without an incomplete flag",
   );
 }
 

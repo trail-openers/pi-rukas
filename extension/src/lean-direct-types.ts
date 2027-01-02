@@ -4,7 +4,7 @@ import type { DirectVerify } from "./lean-direct-verify.ts";
 import type { TicketReviewRecord } from "./lean-ticket-review.ts";
 import type { BuildExec } from "./lean/build-types.ts";
 import type { DispatchUsageRow } from "./lean/step-budget.ts";
-import type { RequiredOutputItem } from "./required-output-types.ts";
+import type { RequiredOutputCheck, RequiredOutputItem } from "./required-output-types.ts";
 
 /** The slice of the engine's handler context this step reads: the run, the repo and git. */
 export interface DirectCtx {
@@ -57,6 +57,8 @@ export interface DirectVerdict {
   dispatches?: DispatchUsageRow[];
   /** Declared report sections missing or empty in the developer report. */
   missingRequiredOutputs?: string[];
+  /** Selected developer report's per-item evidence for PR/hand-off rendering. */
+  requiredOutputEvidence?: RequiredOutputCheck;
   /** The `attempts` mode's record, when that mode ran the step. */
   attempts?: AttemptsRecord;
   /** The whole-change reviews and any findings left after their one fix round. */

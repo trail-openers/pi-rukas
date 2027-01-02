@@ -162,7 +162,7 @@ export function dispatchCore(
     sessionRepoRoot?: string;
   } = {},
 ): Promise<DispatchResult> {
-  const stripped = stripModelOverride(spec, true);
+  const stripped = stripModelOverride(spec);
   const prepared = withRequiredOutputContract(stripped);
   const outputFields = requiredOutputJobFields(prepared, opts);
   // Capture the parent root before the async job starts; its later work callback
@@ -312,7 +312,7 @@ export function registerDispatchTools(pi: ExtensionAPI) {
       // #1991 — refused BEFORE the job exists: a job whose child silently got
       // no bound is the failure mode this parameter exists to remove.
       const budget = budgetArms(params as { maxTurns?: unknown; maxMinutes?: unknown });
-      const prepared = withRequiredOutputContract(spec);
+      const prepared = withRequiredOutputContract(stripModelOverride(spec));
       assertNotDriverWorktree(spec);
       assertWithinCycleIssues(spec, ctx?.mode);
       const treeNote = await prepareDevelopTree(spec.role, spec.cwd);

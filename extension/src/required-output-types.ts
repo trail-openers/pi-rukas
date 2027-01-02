@@ -24,10 +24,15 @@ export type RequiredOutputItem = RequiredOutputDeclaration;
 export interface RequiredOutputBaseline {
   head: string | null;
   files: Record<string, string>;
+  /** Every pre-child untracked path, including ignored ones, for exclude-rule pinning. */
+  untracked?: string[];
   /** Repository root and actual git dir captured before the child ran. */
   root?: string;
   gitDir?: string;
   gitDirIdentity?: string;
+  /** The worktree's `.git` file/directory, pinned before the child runs. */
+  gitMetadata?: string;
+  gitMetadataIdentity?: string;
 }
 
 export interface RequiredOutputCheckRow {
@@ -55,6 +60,10 @@ export interface RequiredOutputCheck {
   empty: string[];
   /** Harness-derived items whose own verification failed. */
   failed: string[];
+  /** The child explicitly reported an unsuccessful final status. */
+  reportFailed?: boolean;
+  /** The harness could not finish its own check; not a child cut-off. */
+  finalizationError?: string;
   verification?: RequiredOutputVerificationRow[];
   checks?: RequiredOutputCheckRow[];
   /** The single permitted continuation attempt, when one was available. */

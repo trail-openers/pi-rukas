@@ -47,6 +47,8 @@ import { derivedSpecOutcomeFields } from "./state-outcome-spec-fields.ts";
 import {
   missingRequiredOutputsField,
   missingRequiredOutputsProblem,
+  requiredOutputEvidenceField,
+  requiredOutputEvidenceProblem,
 } from "./state-required-outputs.ts";
 import type { LeanState, Outcome } from "./state.ts";
 import type { DispatchUsageRow } from "./step-budget.ts";
@@ -139,6 +141,7 @@ const OWNER_OF_FIELD: Readonly<Record<string, LeanState | readonly LeanState[]>>
   dispatches: DISPATCH_STATES,
   // Only the direct developer step can record a required-output miss.
   missingRequiredOutputs: "direct",
+  requiredOutputEvidence: "direct",
   // The direct dispatcher is the only state that can name its in-flight child.
   child: "direct",
   liveChild: "direct",
@@ -238,6 +241,8 @@ export function outcomeProblem(oc: Record<string, unknown>, state?: LeanState): 
     return "outcome failedRules must be a string[]";
   const requiredOutputsProblem = missingRequiredOutputsProblem(oc.missingRequiredOutputs, oc.kind);
   if (requiredOutputsProblem !== undefined) return requiredOutputsProblem;
+  const requiredOutputEvidence = requiredOutputEvidenceProblem(oc.requiredOutputEvidence);
+  if (requiredOutputEvidence !== undefined) return requiredOutputEvidence;
   // The derived contract is the document nine steps execute, so it is held to the
   // contract's own rules on load rather than carried: see `state-derived-spec.ts`.
   if (oc.derivedSpec !== undefined) {
@@ -421,6 +426,7 @@ export function buildOutcome(oc: Record<string, unknown>, state?: LeanState): Ou
     ...(typeof oc.report === "string" ? { report: oc.report } : {}),
     ...rowsField(validatedDispatches(oc.dispatches)),
     ...missingRequiredOutputsField(oc.missingRequiredOutputs),
+    ...requiredOutputEvidenceField(oc.requiredOutputEvidence),
     ...childProgressField(oc.child),
     ...liveChildField(oc.liveChild),
     ...noChildSinceField(oc.noChildSince),

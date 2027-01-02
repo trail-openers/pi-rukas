@@ -12,6 +12,8 @@ export function requiredOutputReportIncomplete(
     report.missing.length > 0 ||
     report.empty.length > 0 ||
     report.failed.length > 0 ||
+    report.reportFailed === true ||
+    report.finalizationError !== undefined ||
     rows === undefined ||
     rows.length === 0 ||
     rows.some((row) => row.section !== "present" || row.verification === "not-verified") ||

@@ -12,7 +12,7 @@ export interface ReportMarkdownLine {
   visible: string;
   /** Text which may make a required section non-empty. */
   content: string;
-  /** A real ATX heading, when this is one. */
+  /** A real ATX heading, or an inert heading-like line which ends a section. */
   heading?: { level: number; name: string };
 }
 
@@ -21,11 +21,37 @@ interface Fence {
   length: number;
 }
 
-const COMPLETION_LINE = /^(?:task complete\b|status\s*:|all tests pass(?:ed)?\b|offline gate\b)/i;
-const HTML_BLOCK_TAG =
-  /<(pre|script|style|div|table|blockquote|details|summary|iframe|object|textarea)\b/i;
-const HTML_TAG =
-  /<(\/?)(pre|script|style|div|table|blockquote|details|summary|iframe|object|textarea)\b[^>]*>/gi;
+interface HtmlBlock {
+  tag?: string;
+  /** CommonMark block HTML ends at a blank line unless it is a raw-text element. */
+  untilBlank: boolean;
+}
+
+const COMPLETION_LINE =
+  /^(?:task complete\b|status\s*:|all tests pass(?:ed)?\b|offline gate\b|required outputs\s*:)/i;
+const HTML_TAG = /<(\/?)([A-Za-z][A-Za-z0-9-]*)\b[^>]*>/gi;
+const HTML_BLOCK_START = /^ {0,3}<\/?([A-Za-z][A-Za-z0-9-]*)\b/;
+const RAW_TEXT_TAGS = new Set(["pre", "script", "style", "textarea"]);
+
+function headingOf(raw: string): { level: number; name: string } | undefined {
+  const prefix = /^(#{1,6})[ \t]+/.exec(raw);
+  if (prefix === null) return undefined;
+  // Parse the suffix without a lazy wildcard followed by a trailing-whitespace
+  // expression: whitespace-heavy child reports must not cause quadratic
+  // backtracking. ATX closing hashes are structural, not part of the label.
+  let name = raw.slice(prefix[0].length);
+  let end = name.length;
+  const space = (at: number): boolean => name[at] === " " || name[at] === "\t";
+  while (end > 0 && space(end - 1)) end--;
+  let hashes = end;
+  while (hashes > 0 && name[hashes - 1] === "#") hashes--;
+  if (hashes < end && hashes > 0 && space(hashes - 1)) {
+    end = hashes;
+    while (end > 0 && space(end - 1)) end--;
+  }
+  name = name.slice(0, end);
+  return { level: prefix[1]?.length ?? 1, name };
+}
 
 function fenceOpening(line: string): Fence | undefined {
   const marker = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
@@ -34,12 +60,23 @@ function fenceOpening(line: string): Fence | undefined {
 }
 
 function fenceClosing(line: string, fence: Fence): boolean {
-  const marker = /^ {0,3}(`+|~+)[ \t]*$/.exec(line)?.[1];
-  return marker !== undefined && marker[0] === fence.char && marker.length >= fence.length;
+  let at = 0;
+  while (at < line.length && at < 3 && line[at] === " ") at++;
+  if (line[at] !== fence.char) return false;
+  let end = at;
+  while (line[end] === fence.char) end++;
+  if (end - at < fence.length) return false;
+  while (end < line.length && (line[end] === " " || line[end] === "\t")) end++;
+  return end === line.length;
 }
 
-function inert(raw: string, content = ""): ReportMarkdownLine {
-  return { raw, visible: "", content };
+function inert(raw: string, content = "", heading = headingOf(raw)): ReportMarkdownLine {
+  return {
+    raw,
+    visible: "",
+    content,
+    ...(heading === undefined ? {} : { heading }),
+  };
 }
 
 /** Walk every comment delimiter, including close/reopen pairs on one line. */
@@ -47,98 +84,117 @@ function commentState(line: string, initial: boolean): boolean {
   let state = initial;
   let at = 0;
   while (at < line.length) {
-    const open = line.indexOf("<!--", at);
-    const close = line.indexOf("-->", at);
     if (state) {
-      if (close < 0) break;
+      const close = line.indexOf("-->", at);
+      if (close < 0) return true;
       state = false;
       at = close + 3;
     } else {
-      if (open < 0 || (close >= 0 && close < open)) {
-        if (close < 0) break;
-        at = close + 3;
-      } else {
-        state = true;
-        at = open + 4;
-      }
+      const open = line.indexOf("<!--", at);
+      if (open < 0) return false;
+      state = true;
+      at = open + 4;
     }
   }
   return state;
 }
 
-/** Walk raw HTML block delimiters with the same close/reopen rule. */
-function htmlState(line: string, initial: string | undefined): string | undefined {
+function htmlTag(tag: string | undefined): HtmlBlock {
+  return tag !== undefined && RAW_TEXT_TAGS.has(tag)
+    ? { tag, untilBlank: false }
+    : { tag, untilBlank: true };
+}
+
+/** Walk raw HTML delimiters without letting tags inside comments become visible. */
+function htmlState(line: string, initial: HtmlBlock | undefined): HtmlBlock | undefined {
   let state = initial;
   for (const match of line.matchAll(HTML_TAG)) {
     const tag = match[2]?.toLowerCase();
-    if (tag === undefined) continue;
+    if (tag === undefined || state?.untilBlank === true) continue;
     if (match[1] === "/") {
-      if (state === tag) state = undefined;
-    } else state = tag;
+      if (state?.tag === tag) state = undefined;
+    } else if (state === undefined) state = htmlTag(tag);
+  }
+  if (state?.untilBlank === true && line.trim() === "") return undefined;
+  return state;
+}
+
+/** Track multiline inline code spans as well as fenced blocks. */
+function inlineCodeState(line: string, initial: number | undefined): number | undefined {
+  let state = initial;
+  for (const match of line.matchAll(/`+/g)) {
+    const length = match[0].length;
+    if (state === undefined) state = length;
+    else if (state === length) state = undefined;
   }
   return state;
 }
 
-/** Scan without interpreting comment, fence or HTML contents as Markdown. */
+/** Scan without interpreting comment, fence, HTML or code-span contents as Markdown. */
 export function scanReportMarkdown(text: string): ReportMarkdownLine[] {
   const out: ReportMarkdownLine[] = [];
   let fence: Fence | undefined;
   let comment = false;
-  let htmlBlock: string | undefined;
+  let htmlBlock: HtmlBlock | undefined;
+  let inlineCode: number | undefined;
   for (const raw of text.split(/\r\n|\n|\r/)) {
+    const heading = headingOf(raw);
     if (fence !== undefined) {
       const closing = fenceClosing(raw, fence);
       if (closing) fence = undefined;
       // Code is content for a declared section, but never a visible heading or
       // completion marker. Delimiters alone do not make an empty section full.
-      out.push(inert(raw, closing ? "" : raw));
+      out.push(inert(raw, closing ? "" : raw, heading));
       continue;
     }
-    if (htmlBlock !== undefined) {
+    if (inlineCode !== undefined) {
+      inlineCode = inlineCodeState(raw, inlineCode);
+      out.push(inert(raw, "", heading));
+      continue;
+    }
+    if (comment || htmlBlock !== undefined) {
+      // Keep both states: an HTML-looking tag inside a comment must not be
+      // forgotten when the comment closes, and a comment inside raw HTML must
+      // not expose a later heading when the HTML block ends.
+      comment = commentState(raw, comment);
       htmlBlock = htmlState(raw, htmlBlock);
-      out.push(inert(raw));
+      out.push(inert(raw, "", heading));
       continue;
     }
-    if (comment) {
-      comment = commentState(raw, true);
-      out.push(inert(raw));
+    if (/^(?: {4}|\t)/.test(raw)) {
+      out.push(inert(raw, "", heading));
       continue;
     }
-
     // A fence opener wins over an HTML-looking info string. Thus a fence whose
     // info field contains a comment cannot expose the following heading.
     const opening = fenceOpening(raw);
     if (opening !== undefined) {
       fence = opening;
-      out.push(inert(raw));
-      continue;
-    }
-    if (/^(?: {4}|\t)/.test(raw)) {
-      out.push(inert(raw));
-      continue;
-    }
-    if (HTML_BLOCK_TAG.test(raw)) {
-      htmlBlock = htmlState(raw, undefined);
-      out.push(inert(raw));
+      out.push(inert(raw, "", heading));
       continue;
     }
     if (raw.includes("<!--") || raw.includes("-->")) {
-      const commentAt = raw.indexOf("<!--");
-      const before = commentAt >= 0 ? raw.slice(0, commentAt) : "";
       comment = commentState(raw, false);
-      // Visible prose before an inline comment may be content, but the line can
-      // never become a heading or completion marker.
-      out.push(inert(raw, before));
+      htmlBlock = htmlState(raw, htmlBlock);
+      inlineCode = inlineCodeState(raw, undefined);
+      // The whole line is inert. In particular, a heading-like prefix before
+      // an inline comment is structural and ends the preceding section rather
+      // than becoming content which could fill an empty declared section.
+      out.push(inert(raw, "", heading));
       continue;
     }
-    const heading = /^(#{1,6})[ \t]+(.*?)[ \t]*$/.exec(raw);
-    if (heading !== null) {
-      out.push({
-        raw,
-        visible: raw,
-        content: "",
-        heading: { level: heading[1]?.length ?? 1, name: heading[2] ?? "" },
-      });
+    if (HTML_BLOCK_START.test(raw)) {
+      htmlBlock = htmlState(raw, undefined);
+      out.push(inert(raw, "", heading));
+      continue;
+    }
+    inlineCode = inlineCodeState(raw, undefined);
+    if (inlineCode !== undefined) {
+      out.push(inert(raw, "", heading));
+      continue;
+    }
+    if (heading !== undefined) {
+      out.push({ raw, visible: raw, content: "", heading });
       continue;
     }
     out.push({

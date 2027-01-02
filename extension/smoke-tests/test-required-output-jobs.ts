@@ -78,4 +78,44 @@ assert(inbox.length === 1, "the batch still emits one consolidated report");
 assert(inbox[0]?.includes("1/2 ok"), "an incomplete member is not counted as ok");
 assert(inbox[0]?.includes("Gate table"), "the batch report names the missing item");
 clearJobsForTesting();
+
+{
+  const alias = result("Task complete");
+  alias.requiredOutputs = {
+    status: "missing",
+    present: [],
+    missing: ["Gate table"],
+    empty: [],
+    failed: [],
+  };
+  const handle = startJob(pi, {
+    label: "alias",
+    role: "ops",
+    work: async () => alias,
+  });
+  const settled = await handle.completion;
+  assert(!settled.ok, "an alias-only incomplete result cannot emit single-job success");
+  clearJobsForTesting();
+}
+
+{
+  inbox.length = 0;
+  const alias = result("Task complete");
+  alias.requiredOutputs = {
+    status: "missing",
+    present: [],
+    missing: ["Gate table"],
+    empty: [],
+    failed: [],
+  };
+  startBatch(pi, {
+    batchLabel: "alias-batch",
+    members: [{ label: "alias", role: "ops", work: async () => alias }],
+  });
+  for (let i = 0; i < 40 && inbox.length === 0; i++)
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  assert(inbox[0]?.includes("0/1 ok"), "an alias-only incomplete result cannot emit batch success");
+  clearJobsForTesting();
+}
+
 process.exit(exit);

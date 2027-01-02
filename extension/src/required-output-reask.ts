@@ -41,6 +41,7 @@ export function requiredOutputReask(
     const check = checkRequiredOutputs(result, declaration);
     const names = [...new Set([...check.missing, ...check.empty, ...check.failed])];
     const { spawnDeveloperContinuationChild } = await import("./developer-session-continuation.ts");
+    if (activeSignal?.aborted) return { ok: false, reason: "aborted", ran: false };
     const continueSession = opts.continueSession ?? spawnDeveloperContinuationChild;
     const outcome = await continueSession({
       transcriptPath: result.transcriptPath,
@@ -60,7 +61,13 @@ export function requiredOutputReask(
       ...(opts.workCycleTrust === undefined ? {} : { workCycleTrust: opts.workCycleTrust }),
     });
     if (!outcome.ok) {
-      const unspawned = ["no-session", "unverified-role", "spawn-failed"].includes(outcome.reason);
+      const unspawned = [
+        "no-session",
+        "no-write-fence",
+        "unverified-role",
+        "spawn-failed",
+        "aborted",
+      ].includes(outcome.reason);
       return {
         ok: false,
         reason: outcome.reason,

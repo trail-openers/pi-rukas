@@ -70,7 +70,12 @@ async function gitIn(
   timeout = 30_000,
 ): Promise<string> {
   const ran = await deps
-    .exec("git", { argv: [...NO_HOOKS, ...argv], cwd: wt, timeout, maxBuffer: 4 * 1024 * 1024 })
+    .exec("git", {
+      argv: [...NO_HOOKS, ...argv],
+      cwd: wt,
+      timeout,
+      maxBuffer: 4 * 1024 * 1024,
+    })
     .catch((err: unknown) => {
       throw new PublishInfraError(`${why}: ${(err as Error)?.message ?? String(err)}`);
     });
@@ -247,7 +252,10 @@ async function openPr(
       return create(text.withheld);
     });
     if ("found" in opened) return reusedDraftState(f, opened.found, draft);
-    return { ...opened.created, isDraft: await createdDraftState(f, opened.created) };
+    return {
+      ...opened.created,
+      isDraft: await createdDraftState(f, opened.created),
+    };
   }
   return reusedDraftState(f, found, draft);
 }
@@ -399,6 +407,12 @@ export async function publishOutcome(ctx: HandlerCtx, deps: PublishDeps): Promis
         ...(directPreexisting === undefined ? {} : { preexistingFailures: directPreexisting }),
         ...(ticketReview === undefined ? {} : { ticketReview }),
         ...(takenBack === undefined ? {} : { takenBack }),
+        ...(ctx.run.requiredOutputs === undefined
+          ? {}
+          : { requiredOutputs: ctx.run.requiredOutputs }),
+        ...(directOutcome?.requiredOutputEvidence === undefined
+          ? {}
+          : { requiredOutputEvidence: directOutcome.requiredOutputEvidence }),
         draft,
         version: ctx.run.version,
         models: ctx.run.models,

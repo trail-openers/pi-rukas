@@ -14,7 +14,11 @@ import type { Writable } from "node:stream";
 import { dispatchReportDone } from "../dispatch-report-done.ts";
 import { type StepBound, deadlineTrace } from "../lean-step-bound.ts";
 import type { RunningState } from "../progress.ts";
-import { isExplicitReportCut, looksLikeRequiredOutputCompletion } from "../report-completeness.ts";
+import {
+  hasExplicitRequiredOutputFailure,
+  isExplicitReportCut,
+  looksLikeRequiredOutputCompletion,
+} from "../report-completeness.ts";
 import type { BudgetLimit, StallArms, StallFired, StallOpts } from "../request-stall-policy.ts";
 import { inertWarning, requestStallUnarmed, stallLever } from "../request-stall-policy.ts";
 import { withRequiredOutputContract } from "../required-output-contract.ts";
@@ -298,7 +302,8 @@ export function dispatchUsageRow(result: DispatchResult): DispatchUsageRow {
     (check.status === "truncated" ||
       isExplicitReportCut(result) ||
       result.textFromStderr === true ||
-      !looksLikeRequiredOutputCompletion(result.text ?? ""));
+      (!looksLikeRequiredOutputCompletion(result.text ?? "") &&
+        !hasExplicitRequiredOutputFailure(result.text ?? "")));
   const missing =
     check === undefined ? [] : [...new Set([...check.missing, ...check.empty, ...check.failed])];
   return {
@@ -397,33 +402,52 @@ export function missingRequiredOutputs(rows: readonly DispatchUsageRow[]): strin
   return [...new Set(rows.flatMap((row) => row.missingRequiredOutputs ?? []))];
 }
 
-export function requiredOutputVerdictFields(rows: readonly DispatchUsageRow[]): {
+export function requiredOutputVerdictFields(
+  rows: readonly DispatchUsageRow[],
+  selected?: readonly DispatchUsageRow[],
+): {
   missingRequiredOutputs?: string[];
 } {
-  const missing = missingRequiredOutputs(rows);
+  const missing = missingRequiredOutputs(requiredOutputSelectedRows(rows, selected));
   return missing.length === 0 ? {} : { missingRequiredOutputs: missing };
 }
 
-export function requiredOutputFoldBlocked(rows: readonly DispatchUsageRow[]): boolean {
-  return rows.some((row) => row.requiredOutputIncomplete === true);
+export function requiredOutputSelectedRows(
+  rows: readonly DispatchUsageRow[],
+  selected?: readonly DispatchUsageRow[],
+): readonly DispatchUsageRow[] {
+  return selected ?? rows.slice(-1);
 }
 
-export function requiredOutputFailure(rows: readonly DispatchUsageRow[]): string | undefined {
-  if (rows.some((row) => row.requiredOutputCutOff === true)) {
-    const names = missingRequiredOutputs(rows);
+export function requiredOutputFoldBlocked(
+  rows: readonly DispatchUsageRow[],
+  selected?: readonly DispatchUsageRow[],
+): boolean {
+  return requiredOutputSelectedRows(rows, selected).some(
+    (row) => row.requiredOutputIncomplete === true,
+  );
+}
+
+export function requiredOutputFailure(
+  rows: readonly DispatchUsageRow[],
+  selected?: readonly DispatchUsageRow[],
+): string | undefined {
+  const current = requiredOutputSelectedRows(rows, selected);
+  if (current.some((row) => row.requiredOutputCutOff === true)) {
+    const names = missingRequiredOutputs(current);
     return names.length === 0
       ? "the developer report was cut off before required outputs were delivered"
       : `the developer report was cut off before required outputs were delivered: ${names.join(", ")}`;
   }
-  if (rows.some((row) => row.requiredOutputFailed === true)) {
-    const names = missingRequiredOutputs(rows);
+  if (current.some((row) => row.requiredOutputFailed === true)) {
+    const names = missingRequiredOutputs(current);
     return names.length === 0
       ? "required outputs were not verified"
       : `required outputs were not verified: ${names.join(", ")}`;
   }
-  const missing = missingRequiredOutputs(rows);
+  const missing = missingRequiredOutputs(current);
   if (missing.length > 0) return `required outputs missing or empty: ${missing.join(", ")}`;
-  if (rows.some((row) => row.requiredOutputIncomplete === true))
+  if (current.some((row) => row.requiredOutputIncomplete === true))
     return "required outputs were not verified";
   return undefined;
 }

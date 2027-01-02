@@ -25,14 +25,12 @@ function sections(text: string): Section[] {
   for (const line of scanReportMarkdown(text)) {
     if (line.heading !== undefined) {
       const level = line.heading.level;
-      if (level === 2) {
+      // An inert heading-like line still ends the preceding Markdown section,
+      // but cannot open a declared section itself.
+      if (level === 2 && line.visible !== "") {
         current = { name: line.heading.name, level, content: [] };
         out.push(current);
-      } else {
-        // A different heading ends the preceding section; its body cannot
-        // make an otherwise empty declared section non-empty.
-        current = undefined;
-      }
+      } else current = undefined;
       continue;
     }
     if (current !== undefined && line.content !== "") current.content.push(line.content);

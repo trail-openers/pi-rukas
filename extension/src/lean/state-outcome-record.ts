@@ -5,6 +5,7 @@ import type { DirectVerifyRecord, TicketReviewRecord } from "../lean-direct-fiel
 import type { DirectTakenBack } from "../lean-direct-taken-back.ts";
 import type { RefusalFields } from "../lean-refusal-fields.ts";
 import type { UnpreparedFields } from "../lean-unprepared.ts";
+import type { RequiredOutputCheck } from "../required-output-types.ts";
 /**
  * lean/state-outcome-record — what a step's handler returned.
  *
@@ -100,6 +101,8 @@ export interface Outcome extends DirectReviewFields, RefusalFields, UnpreparedFi
   dispatches?: DispatchUsageRow[];
   /** `direct` only: declared report sections the developer did not deliver. */
   missingRequiredOutputs?: string[];
+  /** `direct` only: selected report's per-item claimed/verified evidence. */
+  requiredOutputEvidence?: RequiredOutputCheck;
   /** `direct` only: the current dispatch while the step is open, or its last ended dispatch. */
   child?: ChildProgressRecord;
   /** `direct` only: an older live dispatch when the newest dispatch has already ended. */

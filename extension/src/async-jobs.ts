@@ -112,7 +112,11 @@ function jobStandIn(jobId: string, label: string, err: unknown): string {
  */
 export function startJob(pi: DispatchHost, input: StartJobInput): StartJobHandle {
   validateRequiredOutputs(input.requiredOutputs);
-  const outputState = requiredOutputState(input);
+  const { requiredOutputBase: _base, requiredOutputBaseline: _baseline, ...cleanInput } = input;
+  const outputState = requiredOutputState({
+    ...cleanInput,
+    requiredOutputs: input.requiredOutputs,
+  });
   if (jobs.size >= MAX_JOBS) {
     throw new Error(
       `async-jobs: refusing to start job — ${jobs.size} jobs already in flight (cap ${MAX_JOBS}). This usually indicates a stuck settle path; check 'dispatch_status' or restart Pi.`,
@@ -240,10 +244,15 @@ export function startJob(pi: DispatchHost, input: StartJobInput): StartJobHandle
           // any error stop → failed, ok → finished). Deliberately coarser than
           // the lifecycle's five-way classification: the header only needs the
           // three operator-visible states.
-          const done = input.requiredOutputs === undefined ? result.ok : dispatchReportDone(result);
+          const hasRequiredReport =
+            input.requiredOutputs !== undefined ||
+            result.requiredOutputCheck !== undefined ||
+            result.requiredOutputs !== undefined;
+          const done = hasRequiredReport ? dispatchReportDone(result) : result.ok;
+          if (hasRequiredReport && !done && result.ok) result = { ...result, ok: false };
           const status = result.killCause
             ? "killed"
-            : result.errorStop || (input.requiredOutputs !== undefined && !done)
+            : result.errorStop || (hasRequiredReport && !done)
               ? "failed"
               : "finished";
           live.markSettled(jobId, status);
@@ -297,6 +306,29 @@ export function startJob(pi: DispatchHost, input: StartJobInput): StartJobHandle
           }
           sessionAutosave.recordOutcome(done);
         } catch (settleErr) {
+          // Cleanup is unconditional: a finalization or report-shape exception
+          // must not strand the registry entry or its keyed child.
+          jobs.delete(jobId);
+          childHandles.delete(jobId);
+          unregisterKeyedChild(jobId, keyed.get(jobId));
+          keyed.delete(jobId);
+          clearJobIssues(jobId);
+          slow.stop();
+          let failureDeclaration = input.requiredOutputs;
+          try {
+            const alias = rawResult.requiredOutputCheck ?? rawResult.requiredOutputs;
+            if (failureDeclaration === undefined && alias !== undefined)
+              failureDeclaration = alias.checks?.map((row) => row.name) ?? [];
+          } catch {
+            failureDeclaration = [];
+          }
+          if (failureDeclaration !== undefined)
+            result = requiredOutputFinalizationFailure(
+              failureDeclaration,
+              rawResult,
+              settleErr,
+              input.role,
+            );
           // The settle threw before its report reached Pi: the PM is still owed one.
           trace(`async job ${jobId} (${input.label}) settle failed: ${String(settleErr)}`);
           if (ownerKind === "pm") {
