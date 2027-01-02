@@ -10,7 +10,6 @@
  * `landReviewRefusal` (lean-land-review.ts) asks `directLandRefusal` for it.
  */
 import { isFullCommitSha } from "./commit-sha.ts";
-import { certification } from "./lean-certified-head.ts";
 import { leanDirectLandEnabled } from "./lean-direct-land-switch.ts";
 import { isAdoptedRun, isDirectOnlyRun } from "./lean-direct-review-switch.ts";
 import type { Outcome, Step } from "./lean/state.ts";
@@ -34,16 +33,15 @@ function newestAttempt(steps: readonly Step[], state: Step["state"]): Step | und
 }
 
 /**
- * Did this run's own gate clear exactly `head`? The direct gate and a clean review certificate
- * answer for the same head, and a newest CI attempt that did not decide rejects the claim.
- * Shared by the engine handback and the headless projection so their verified flags cannot drift.
+ * Did this run's own gate clear exactly `head`? A clean review certificate answers for that head;
+ * the direct gate's green is telemetry, not a completed certificate. A newest CI attempt that did
+ * not decide rejects the claim. Shared by the engine handback and the headless projection so their
+ * verified flags cannot drift.
  */
 export function gateClearedHead(steps: readonly Step[], head: string | undefined): boolean {
   if (head === undefined) return false;
   const ci = newestAttempt(steps, "ci");
   if (ci !== undefined && ci.outcome?.kind !== "green") return false;
-  const certified = certification([...steps], head);
-  if ("head" in certified && certified.head === head) return true;
   return certifiedHead(newestAttempt(steps, "review")?.outcome) === head;
 }
 

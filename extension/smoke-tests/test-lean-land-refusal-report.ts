@@ -6,6 +6,7 @@ import { buildCapabilities } from "../src/headless/capabilities.ts";
 import { FAILURE_KINDS } from "../src/headless/failure.ts";
 import { RESULT_SCHEMA_VERSION } from "../src/headless/result.ts";
 import { leanResultDocument } from "../src/headless/work-lean-result.ts";
+import { certify } from "../src/lean-direct-certificate.ts";
 import { landHeldCause } from "../src/lean-land-review.ts";
 import type { HandlerCtx } from "../src/lean/engine.ts";
 import { handbackOutcome, neededFromLog } from "../src/lean/handback.ts";
@@ -40,7 +41,42 @@ function issue(doc: Record<string, unknown>): Record<string, unknown> {
 }
 
 // AC1: the engine path derives the shipped head and its verdict from the record.
+// A verified handback needs the completed clean certificate, not just directVerify telemetry.
 {
+  const certificate = certify({
+    head: HEAD,
+    gate: {
+      from: "direct",
+      head: HEAD,
+      verdict: "green",
+      cut: false,
+      certifySwitchedOff: false,
+      legSeconds: null,
+      roster: { total: 1, failed: 0, baseVersionRed: 0, editedFiles: [] },
+    },
+    criteria: { commands: {}, manual: 0, test: 1 },
+    review: {
+      switchedOff: false,
+      complete: true,
+      refMoved: false,
+      blocking: 0,
+      unproven: 0,
+      refused: 0,
+      witnesses: null,
+    },
+    autoMerge: true,
+    authorAllowed: null,
+    gateFiles: [],
+    shas: {
+      direct: HEAD,
+      gate: HEAD,
+      reviewed: HEAD,
+      published: HEAD,
+      origin: HEAD,
+      worktree: HEAD,
+      pr: null,
+    },
+  });
   const steps = [
     stepWith("direct", {
       kind: "delivered",
@@ -56,6 +92,7 @@ function issue(doc: Record<string, unknown>): Record<string, unknown> {
     stepWith("review", {
       kind: "done",
       reason: "review clean",
+      directCertificate: certificate,
       prReadBack: { head: HEAD, draft: false },
     }),
     stepWith("ci", { kind: "green" }),
