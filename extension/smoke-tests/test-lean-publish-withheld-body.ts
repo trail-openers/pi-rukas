@@ -2,11 +2,12 @@
 /** lean/publish: a PR description the public-text check refuses is replaced, and the finished run goes on. */
 import { rmSync } from "node:fs";
 import type { NormalizedPullRequest } from "../src/forge-types.ts";
-import type { Step } from "../src/lean/state.ts";
 import { type PublishBodyInput, publishBody, withheldInput } from "../src/lean/publish-body.ts";
+import type { Step } from "../src/lean/state.ts";
 import { PublicHygieneError } from "../src/public-hygiene-config.ts";
-import { ROOTS, runPublish } from "./lib/lean-publish-fixture.ts";
+import { withEnv } from "./lib/env-scope.ts";
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";
+import { ROOTS, runPublish } from "./lib/lean-publish-fixture.ts";
 import { fakePr } from "./lib/lean-publish-forge.ts";
 
 const { assert, failures } = makeAssert();
@@ -146,7 +147,9 @@ for (const refusals of [1, 2]) {
   );
   const body = bodies[0] ?? "";
   assert(
-    !body.includes("10.0.0.1") && body.includes(publicRow) && body.includes("withheld by the public-text check"),
+    !body.includes("10.0.0.1") &&
+      body.includes(publicRow) &&
+      body.includes("withheld by the public-text check"),
     "the rendered refused entry is withheld without losing the passing entry",
   );
 }
@@ -186,6 +189,83 @@ for (const refusals of [1, 2]) {
     `the disclosure publishes the text the entry probe checked (${r.threw?.message ?? body})`,
   );
   assert(body.includes(publicRow), "a passing row remains after another row is normalised");
+}
+
+// Both lean PR-body refusal catches carry the shared diagnostic in the debug
+// trace, while the published body keeps its single WITHHELD sentence.
+{
+  const issue = 936;
+  const bodies: string[] = [];
+  const written: string[] = [];
+  const realWrite = process.stderr.write.bind(process.stderr);
+  process.stderr.write = ((chunk: string | Uint8Array): boolean => {
+    written.push(typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk));
+    return true;
+  }) as typeof process.stderr.write;
+  const diagnostic = {
+    visibility: "could-not-check" as const,
+    surface: "pull request body",
+    match: "private denylist line 1",
+    targetName: "gitlab.example/acme/widgets",
+  };
+  const refusal =
+    "Refused: this publish could not be checked because the target's visibility could not be checked.\nTarget: gitlab.example/acme/widgets";
+  const refuse = async (): Promise<never> => {
+    throw new PublicHygieneError(refusal, diagnostic);
+  };
+  const reviewStep = {
+    key: `${issue}:direct:review`,
+    state: "direct",
+    startedAt: 3,
+    outcome: {
+      kind: "delivered",
+      directHead: "c".repeat(40),
+      ticketReview: { rounds: 1, complete: true, left: [`HIGH ${WORD}`] },
+    },
+  } as Step;
+  try {
+    const r = await withEnv({ PI_ENSEMBLE_DEBUG: "1" }, async () =>
+      runPublish({
+        issue,
+        extraSteps: [reviewStep],
+        forgeOver: {
+          checkPublicText: refuse,
+          prCreate: async (_title: string, branch: string, body: string) => {
+            bodies.push(body);
+            if (bodies.length === 1) return refuse();
+            return fakePr(
+              85,
+              "https://forge.example/pull/85",
+              branch,
+              true,
+            ) as NormalizedPullRequest;
+          },
+        },
+      }),
+    );
+    assert(
+      r.outcome?.kind === "ok" && bodies.length === 2,
+      "both refused PR-body forms fall back safely",
+    );
+    assert(bodies[1]?.includes(WITHHELD) === true, "the fallback body remains WITHHELD");
+  } finally {
+    process.stderr.write = realWrite;
+  }
+  const trace = written.join("");
+  assert(trace.includes("surface=pull request body"), "the PR-body trace names its surface");
+  assert(
+    trace.includes("Refused: this publish could not be checked"),
+    "the PR-body trace carries shared refusal wording",
+  );
+  assert(
+    trace.includes("target=gitlab.example/acme/widgets"),
+    "the PR-body trace names its sanitized target",
+  );
+  assert(
+    trace.split("lean: public text withheld:").length - 1 >= 2,
+    "both PR-body refusal catches emit the diagnostic",
+  );
+  assert(!trace.includes(WORD), "the PR-body trace does not print the matched term");
 }
 
 for (const dir of ROOTS) rmSync(dir, { recursive: true, force: true });

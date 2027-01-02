@@ -36,7 +36,7 @@ import { registerReviewerWriteGuard } from "./write-fence-reviewer.ts";
  * production behaviour depends on a value its call site does not show is a
  * guard nobody can audit by reading the call.
  */
-const HYGIENE_OPTS = { execFn: execp };
+const HYGIENE_OPTS = { execFn: execp, visibilityExecFn: execp };
 
 export function registerModeIndependentGuards(pi: ExtensionAPI): void {
   unrefGateIntegrityChannel();

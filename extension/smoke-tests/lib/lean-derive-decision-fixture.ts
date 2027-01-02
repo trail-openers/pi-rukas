@@ -43,6 +43,11 @@ export async function driveDerive(
   forge?: {
     denylist: string;
     isPrivate?: boolean;
+    /** Use a different remote host while retaining the offline gh stub. */
+    remoteUrl?: string;
+    /** Override forge detection for the adapter seam. */
+    forgeName?: "github" | "gitlab";
+    debug?: boolean;
     /** Stands in for `replyPublishProblem`'s WITHHELD cause, whose text the driver writes. */
     publishProblem?: string;
     /** Stands in for a child the spawn itself loses — a dispatch that rejects carries
@@ -62,7 +67,7 @@ export async function driveDerive(
   writeFileSync(denylist, `${forge?.denylist ?? ""}\n`);
   const slug = forge?.isPrivate === true ? "acme/hidden" : "acme/open";
   if (forge !== undefined) {
-    const remote = ["remote", "add", "origin", `https://github.com/${slug}.git`];
+    const remote = ["remote", "add", "origin", forge.remoteUrl ?? `https://github.com/${slug}.git`];
     spawnSync("git", remote, { cwd: dir, env: gitEnv() });
     writeFileSync(
       path.join(aux, "gh"),
@@ -97,7 +102,7 @@ export async function driveDerive(
       loadConfig: async () => ({
         version: 1,
         autoMerge: false,
-        verify: { test: "pytest {file}" },
+        verify: { test: "pytest {file}", full: "true" },
         budgets: {},
       }),
       dispatch:
@@ -134,11 +139,12 @@ export async function driveDerive(
       await withEnv(
         {
           PI_ENSEMBLE_HANDOFF_CHANNEL: channel,
-          PI_ENSEMBLE_FORGE: forge === undefined ? "none" : "github",
+          PI_ENSEMBLE_FORGE: forge === undefined ? "none" : (forge.forgeName ?? "github"),
           HOME: FIXTURE_HOME,
           PI_ENSEMBLE_PUBLIC_DENYLIST: denylist,
           PATH: `${aux}${path.delimiter}${process.env.PATH ?? ""}`,
           PI_ENSEMBLE_LEAN_SPEC_INTAKE: "derive",
+          PI_ENSEMBLE_DEBUG: forge?.debug === true ? "1" : undefined,
         },
         async () => {
           driven = await runLean({

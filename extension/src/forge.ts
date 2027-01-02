@@ -46,7 +46,7 @@ import {
 import { checkGithubReadiness, checkGitlabReadiness, composeGlReadiness } from "./forge-merge.ts";
 import { listOwnIssueComments } from "./forge-own-comments.ts";
 import { createPullRequest } from "./forge-pr-create.ts";
-import { forgePublishTarget } from "./forge-publish-target.ts";
+import { forgePublishTarget, publicTextLabel } from "./forge-publish-target.ts";
 import { readStoredCommentRows } from "./forge-read-back.ts";
 import type { ReadBackRun } from "./forge-read-back.ts";
 import { type NormalizedReview, mapReviews } from "./forge-reviews.ts";
@@ -146,7 +146,7 @@ export function createForge(det: ForgeDetection, opts: CreateForgeOpts = {}): Fo
    * adapter calls with its own slug, cwd and exec bound.
    */
   const checkPublicText = (label: string, text: string): Promise<PublicTextCheck> =>
-    forgePublishCheck(label, text, forgeCommand(label), {
+    forgePublishCheck(publicTextLabel(forge, label), text, forgeCommand(label), {
       cwd,
       exec: (cmd, execOpts) => execFn(cmd, { ...execOpts, cwd }),
       visibility: opts.visibility,

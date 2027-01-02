@@ -105,6 +105,12 @@ try {
       "and the refusal carries no term",
     );
     assert(
+      String((thrown as Error)?.message ?? "").startsWith(
+        "Refused: this publish would put private text in a public repository.",
+      ),
+      "a confirmed-public target keeps the original refusal header",
+    );
+    assert(
       pub.calls.every((c) => !c.includes("pr create")),
       "nothing was posted: the check runs before the command, not after it",
     );
@@ -227,7 +233,7 @@ try {
         forge: "gitlab",
         host: "github.com",
         remote: "origin",
-        url: "git@forge.internal.example/group/project.git",
+        url: "git@forge.internal.example:group/project.git",
         source: "config",
       },
       {
@@ -263,6 +269,15 @@ try {
     assert(
       cfgAsked.length === 0,
       `and no resolver was handed a github.com target (asked: ${cfgAsked.join(", ") || "none"})`,
+    );
+    assert(
+      String((cfgThrown as Error)?.message ?? "").includes("merge request body"),
+      "a GitLab MR refusal names the merge-request surface",
+    );
+    assert(
+      String((cfgThrown as Error)?.message ?? "").includes("visibility could not be checked") &&
+        String((cfgThrown as Error)?.message ?? "").includes("forge.internal.example"),
+      "the GitLab refusal names unknown visibility and the self-hosted host",
     );
   });
 } finally {

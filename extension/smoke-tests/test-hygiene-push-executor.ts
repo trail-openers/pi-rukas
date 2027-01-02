@@ -81,7 +81,7 @@ function prodHook(): (
   } as unknown as ExtensionAPI;
   resetPublicHygieneRegistrationForTests();
   resetDenylistCacheForTests();
-  registerPublicHygieneGuard(pi, { execFn: execp });
+  registerPublicHygieneGuard(pi, { execFn: execp, visibilityExecFn: execp });
   return async (command: string) => {
     for (const h of handlers) {
       const r = (await h({ toolName: "bash", input: { command } }, { cwd: work })) as

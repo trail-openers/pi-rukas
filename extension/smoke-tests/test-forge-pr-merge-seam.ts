@@ -69,6 +69,7 @@ export async function forgePrMergeSeam(
       return { stdout: "Merged", exitCode: 0 };
     }) as never,
     cwd,
+    visibility: async () => false,
   });
   let thrown: unknown;
   try {
@@ -84,6 +85,12 @@ export async function forgePrMergeSeam(
   assert(
     !String((thrown as Error)?.message ?? "").includes(term),
     "and its refusal carries no term",
+  );
+  assert(
+    String((thrown as Error)?.message ?? "").startsWith(
+      "Refused: this publish would put private text in a public repository.",
+    ),
+    "a confirmed-public merge target keeps the existing wording",
   );
   // The commands that PUBLISH. Since the driver's checks grew the public-only
   // gate (#1788 round 2), a refused subject also asks `git remote get-url` and
@@ -113,6 +120,41 @@ if (import.meta.main) {
   const term = ["example", "private", "host"].join("-");
   await withTempDenylist(term, async (cwd) => {
     await forgePrMergeSeam(term, cwd, createForge);
+  });
+  await withTempDenylist(term, async (cwd) => {
+    const execed: string[] = [];
+    const forge = createForge(
+      {
+        forge: "gitlab",
+        host: "github.com",
+        url: "git@forge.internal.example:group/project.git",
+        source: "config",
+      } as never,
+      {
+        execFn: (async (cmd: string) => {
+          execed.push(cmd);
+          return { stdout: "Merged", exitCode: 0 };
+        }) as never,
+        cwd,
+      },
+    );
+    let thrown: unknown;
+    try {
+      await forge.prMerge(7, HEAD_OID, "squash", `feat(x): wire ${term} into the build`);
+    } catch (err) {
+      thrown = err;
+    }
+    const message = String((thrown as Error)?.message ?? "");
+    assert((thrown as Error)?.name === "PublicHygieneError", "a self-hosted merge subject is refused");
+    assert(message.includes("visibility could not be checked"), "the merge refusal does not claim public visibility");
+    assert(message.includes("forge.internal.example"), "the merge refusal names the remote host");
+    assert(message.includes("merge commit subject"), "the merge refusal names its publish surface");
+    assert(!message.includes("public repository"), "the self-hosted merge refusal is not called public");
+    assert(!message.includes(term), "the merge refusal carries no term");
+    assert(
+      execed.every((cmd) => !cmd.startsWith("glab") && !cmd.startsWith("gh pr merge")),
+      "the refused merge subject publishes nothing",
+    );
   });
   process.exit(exit);
 }

@@ -212,8 +212,8 @@ const stubExec = async (cmd: string): Promise<{ stdout: string }> => {
   }
   assert(
     /registerPublicHygieneGuard\(pi,\s*HYGIENE_OPTS\)/.test(shared) &&
-      /const HYGIENE_OPTS = \{ execFn: execp \}/.test(shared),
-    "canary: the shared block registers the hygiene guard WITH the production executor",
+      /const HYGIENE_OPTS = \{ execFn: execp, visibilityExecFn: execp \}/.test(shared),
+    "canary: the shared block registers the hygiene guard WITH both production executors",
   );
   // Fails in the other direction too: a guard added to the block without
   // joining `expected` is invisible to this test's refuse-table, which is how

@@ -104,17 +104,24 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { simpleCommands } from "./bash-destructive-write.ts";
 import { execp } from "./exec.ts";
 import { type DenylistRead, readPublicDenylist } from "./public-denylist.ts";
-import { boundedScan, boundedTarget } from "./public-hygiene-bounds.ts";
+import { boundedScan } from "./public-hygiene-bounds.ts";
 import { hygieneGuardDisabled } from "./public-hygiene-config.ts";
 import { pushGitCwd } from "./public-hygiene-cwd.ts";
 import { firstHit } from "./public-hygiene-hit.ts";
+import {
+  refusalContextForInspectTarget,
+  resolveInspectTarget,
+  visibilityForInspectTarget,
+} from "./public-hygiene-inspect-target.ts";
 import { looksLikePublish, unseenPublishReason } from "./public-hygiene-publish-shapes.ts";
 import { scanPushRange } from "./public-hygiene-push.ts";
 import {
-  type DenylistHitLocation,
+  type RefusalContext,
   denylistUnreadableRefusal,
   probeWriteDecision,
   refusalFor,
+  refusalPrefix,
+  sanitizeRefusalContext,
 } from "./public-hygiene-refusals.ts";
 import {
   PUSH_SCAN_TIMEOUT_MS,
@@ -122,16 +129,11 @@ import {
   commandPushes,
   scanPublishSurfaces,
 } from "./public-hygiene-scan.ts";
-import { type Target, isRepoTarget } from "./public-hygiene-target.ts";
+import type { Target } from "./public-hygiene-target.ts";
 import { publicTextRefusal } from "./public-hygiene-text.ts";
 import type { PublishText, ScanProblem } from "./public-hygiene-types.ts";
 import { type Decision, traceVerdict } from "./public-hygiene-verdict.ts";
-import {
-  type VisibilityFn,
-  ghVisibility,
-  isPrivateTarget,
-  targetSlug,
-} from "./public-hygiene-visibility.ts";
+import { GITHUB_HOST, type VisibilityFn, ghVisibilityStrict } from "./public-hygiene-visibility.ts";
 import { trace } from "./trace.ts";
 import type { ExecFn } from "./worktree.ts";
 
@@ -239,7 +241,7 @@ export function registerPublicHygieneGuard(pi: ExtensionAPI, opts: PublicHygiene
   // git executor is left with no lookup at all, which the guard reads as
   // "public" and therefore checks. Injecting a scripted git executor must never
   // hand `gh` to the same fake and have it answer `true`.
-  const visibility = opts.visibility ?? visibilityLookupFor(opts.visibilityExecFn ?? opts.execFn);
+  const visibility = opts.visibility ?? visibilityLookupFor(opts.visibilityExecFn);
   pi.on("tool_call", async (event, ctx) => {
     if (event.toolName !== "bash") return;
     const command = (event.input as { command?: string })?.command ?? "";
@@ -271,7 +273,7 @@ export function registerPublicHygieneGuard(pi: ExtensionAPI, opts: PublicHygiene
  */
 function visibilityLookupFor(exec: ExecFn | undefined): VisibilityFn | undefined {
   if (exec === undefined) return undefined;
-  return (target) => ghVisibility(target, exec, process.cwd());
+  return (target) => ghVisibilityStrict(target, exec, process.cwd());
 }
 
 /**
@@ -337,11 +339,16 @@ export async function inspectCommand(
   opts: InspectOpts = {},
 ): Promise<Decision | undefined> {
   const deny = readDenylist();
+  const earlyContext = async (lookup = true): Promise<RefusalContext> => {
+    const target = await resolveInspectTarget(command, cwd, exec, opts);
+    const answer = lookup ? await visibilityForInspectTarget(target, opts) : undefined;
+    return sanitizeRefusalContext(refusalContextForInspectTarget(target, answer), deny);
+  };
   // A configured denylist nobody could read is not a denylist: refuse rather
   // than fall back to the generic set and report the guard as working.
   if (deny.state === "unreadable") {
     return {
-      reason: denylistUnreadableRefusal(deny.reason),
+      reason: denylistUnreadableRefusal(deny.reason, await earlyContext()),
       verdict: { kind: "unreadable", location: "denylist", length: 0 },
     };
   }
@@ -355,8 +362,25 @@ export async function inspectCommand(
   // It is asked of the RAW text on purpose: that is the only view a scan that
   // saw nothing can be contradicted by.
   if (!scan.publishes && !push && looksLikePublish(command)) {
+    // The direct inspect seam historically did not ask visibility for an
+    // unseen publish. Keep that lookup-free behavior when no remote/executor
+    // resolver is supplied; a resolved target needs the lookup to distinguish
+    // confirmed-public from unknown for the new refusal wording.
+    const lookup = exec !== undefined || opts.remoteUrl !== undefined;
+    const context = await earlyContext(lookup);
+    const target = context.target;
+    const hostedGithub =
+      target !== undefined &&
+      typeof target !== "string" &&
+      target.host === GITHUB_HOST &&
+      target.owner !== "" &&
+      target.repo !== "" &&
+      !target.owner.includes("/") &&
+      !target.repo.includes("/");
     return {
-      reason: unseenPublishReason(),
+      // A host name alone is not a visibility answer; only a confirmed-public
+      // lookup (or the legacy direct seam) retains the old unseen wording.
+      reason: unseenPublishReason(!lookup && hostedGithub ? "" : refusalPrefix(context)),
       verdict: { kind: "unreadable", location: "publish", length: 0 },
     };
   }
@@ -372,43 +396,16 @@ export async function inspectCommand(
   // host — falls through to the checks below. The question is asked whenever a
   // transport exists (the injected remote-URL seam or an executor); with neither
   // there is no repository to name, and no name means the checks run.
-  const askTarget = exec !== undefined || opts.remoteUrl !== undefined;
-
-  let target: Target | undefined = opts.target;
-  if (target === undefined && askTarget) {
-    // The guard's `remoteUrl` seam takes only a remote name; the resolver also
-    // wants to know WHICH directory it asked from, so the adapter drops it. The
-    // non-optional local is what keeps the closure honest — an optional-chain on
-    // `opts.remoteUrl` would type the return as `string | undefined`.
-    const remoteUrl = opts.remoteUrl;
-    const viaRemote: ((name: string, dir: string) => Promise<string>) | undefined =
-      remoteUrl === undefined ? undefined : async (name: string) => await remoteUrl(name);
-    // THE SAME WALL CLOCK AS EVERY OTHER READ IN THIS GUARD. The resolver asks
-    // `git remote get-url` through a CALLER-SUPPLIED executor and awaits an
-    // injected `remoteUrl` seam, and neither is obliged to answer: an `exec` that
-    // ignores the timeout it is handed, or a fixture seam that never settles, used
-    // to hold the `tool_call` hook open forever while every other read here
-    // (`boundedScan` over the push scan, `isPrivateTarget`'s own bound) was
-    // bounded. A guard that hangs a session is a guard an operator disables.
-    //
-    // A target this guard could not name in the budget is UNKNOWN, which the code
-    // below already treats as "check": no name means no positive private answer,
-    // so the text IS judged. That is the fail-closed direction the module header
-    // states as this guard's standing rule, and it is why timing out costs a
-    // checked private repository rather than a leak.
-    target = await boundedTarget(command, cwd, exec, viaRemote, opts.pushVerb);
+  const target = await resolveInspectTarget(command, cwd, exec, opts);
+  const answer = await visibilityForInspectTarget(target, opts);
+  if (answer?.isPrivate === true && target !== undefined) {
+    trace("public-hygiene: repository target is private — publish checks skipped");
+    return undefined;
   }
-  if (target !== undefined && isRepoTarget(target)) {
-    const privateRepo = await isPrivateTarget(target, {
-      lookup: opts.visibility,
-    }).catch(() => false);
-    if (privateRepo) {
-      trace(
-        `public-hygiene: ${targetSlug(target)} is a private repository — publish checks skipped`,
-      );
-      return undefined;
-    }
-  }
+  const refusalContext = sanitizeRefusalContext(
+    refusalContextForInspectTarget(target, answer),
+    deny,
+  );
 
   const texts = [...scan.texts];
   const problems: ScanProblem[] = [...scan.problems];
@@ -474,13 +471,13 @@ export async function inspectCommand(
     const { location, detail } = problem;
     return {
       // `PUSH_VERB` is caller data for the push remedy, so its dry run names a command.
-      reason: refusalFor(problem, undefined, undefined, PUSH_VERB) ?? "",
+      reason: refusalFor(problem, undefined, undefined, PUSH_VERB, refusalContext) ?? "",
       verdict: { kind: "unreadable", location, length: 0, ...(detail && { detail }) },
     };
   }
   const hit = firstHit(texts, deny);
   if (!hit) return undefined;
-  const reason = refusalFor(undefined, hit.denylistHit, hit.genericHit);
+  const reason = publicTextRefusal(hit.text.location, hit.text.text, deny, refusalContext);
   if (reason === undefined) return undefined;
   return { reason, verdict: hit.verdict };
 }

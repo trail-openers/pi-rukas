@@ -360,6 +360,7 @@ async function doPost(
   if (checked.refusal !== undefined) {
     throw new PublicHygieneError(
       `${checked.refusal} — the disclosure was not posted (fail closed; the merge guard will refuse until a clean disclosure is posted)`,
+      checked.diagnostic,
     );
   }
   await postPrComment(

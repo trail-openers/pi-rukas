@@ -186,7 +186,19 @@ export function looksLikePublish(raw: string): boolean {
  * operator can change, since the guard cannot name the command it could not
  * read without quoting the text it is refusing to publish.
  */
-export function unseenPublishReason(): string {
+export function unseenPublishReason(prefix = ""): string {
+  if (prefix !== "") {
+    return [
+      prefix,
+      "The command looks like a publish, but the public hygiene guard could not see the",
+      "publish in it — no title, body, comment, field or commit message was reachable to check.",
+      "An unchecked publish is not a clean one, so this is a refusal rather than a pass.",
+      "Run `gh` or `git` directly (without a wrapper or an interpreter such as `sudo`, `env`,",
+      "`timeout`, `xargs`, `watch` or `python3 -c`), and pass the text with --body-file (for",
+      "`gh api`, -F field=@file). If this publish is genuinely fine, an operator can set",
+      "PI_ENSEMBLE_PUBLIC_HYGIENE=0.",
+    ].join("\n");
+  }
   return [
     "Refused: this command looks like a publish, but the public hygiene guard could not see the",
     "publish in it — no title, body, comment, field or commit message was reachable to check.",

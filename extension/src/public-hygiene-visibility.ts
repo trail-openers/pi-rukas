@@ -38,8 +38,8 @@
  * and pinning it for the life of the process meant one transient network blip at
  * the start of a long session silenced the visibility gate for every later
  * publish to that repository — the exact fail-open the module's own headline
- * rule forbids. A failed lookup is traced (slug plus error name only) and left
- * out of the table, so the next publish asks again.
+ * rule forbids. A failed lookup is traced (error name only; repository text is
+ * withheld) and left out of the table, so the next publish asks again.
  *
  * The host is part of the key because a slug says nothing on its own: two
  * forges can host `acme/widget` and disagree about its visibility, and a cached
@@ -70,6 +70,9 @@ export const GITHUB_HOST = "github.com";
 export const VISIBILITY_TIMEOUT_MS = 10_000;
 
 /** `OWNER/REPO` as it arrived from a flag, an endpoint, a remote URL or a forge. */
+export type TargetSource = "flag" | "endpoint" | "origin" | "remote" | "forge";
+export type TargetHostSource = "command" | "origin" | "origin-same-target" | "unknown";
+
 export interface RepoTarget {
   owner: string;
   repo: string;
@@ -79,9 +82,38 @@ export interface RepoTarget {
    * thing that makes a non-GitHub host an explicit "unknown, so check".
    */
   host?: string;
+  /** How the repository slug was named, when the resolver knows it. */
+  source?: TargetSource;
+  /** Whether the host was named by the command or taken from the clone's origin. */
+  hostSource?: TargetHostSource;
 }
 
-/** `owner/repo`, for the cache key and the one trace line this module writes. */
+/** Attach resolver provenance without changing the target's enumerable shape. */
+export function withTargetMetadata(
+  target: RepoTarget,
+  source = target.source,
+  hostSource = target.hostSource,
+): RepoTarget {
+  if (source !== undefined) {
+    Object.defineProperty(target, "source", {
+      value: source,
+      enumerable: false,
+      configurable: true,
+      writable: true,
+    });
+  }
+  if (hostSource !== undefined) {
+    Object.defineProperty(target, "hostSource", {
+      value: hostSource,
+      enumerable: false,
+      configurable: true,
+      writable: true,
+    });
+  }
+  return target;
+}
+
+/** `owner/repo`, for the cache key and internal per-target trace deduplication. */
 export function targetSlug(t: RepoTarget): string {
   return `${t.owner}/${t.repo}`;
 }
@@ -125,6 +157,28 @@ function namesHostedRepo(t: RepoTarget, host: string | undefined): boolean {
  */
 export type VisibilityFn = (target: RepoTarget) => Promise<boolean>;
 
+/** Whether the guard positively established that a target is public. */
+export type VisibilityState = "confirmed-public" | "could-not-check";
+
+/** The visibility answer and the target identity needed by a refusal. */
+export interface VisibilityDecision {
+  /** A positive private answer alone skips the text check. */
+  isPrivate: boolean;
+  /** Only a confirmed-public answer permits the public-repository wording. */
+  state: VisibilityState;
+  /** The effective target, including a host supplied through opts.host. */
+  target: RepoTarget;
+}
+
+/** The transports and bounds accepted by the visibility step. */
+export interface VisibilityOpts {
+  host?: string;
+  lookup?: VisibilityFn;
+  exec?: ExecFn;
+  cwd?: string;
+  timeoutMs?: number;
+}
+
 /**
  * Where the table actually lives: a PLAIN named global, not `Symbol.for`.
  *
@@ -156,10 +210,10 @@ function tracedTable(): Set<string> {
 }
 
 /** Trace `line` the first time this process sees it, and only then. */
-function traceOnce(line: string): void {
+function traceOnce(line: string, key = line): void {
   const seen = tracedTable();
-  if (seen.has(line)) return;
-  seen.add(line);
+  if (seen.has(key)) return;
+  seen.add(key);
   trace(line);
 }
 
@@ -224,30 +278,67 @@ export function visibilityLookupCount(): number {
  * host the lookup below is issued against. It is asked BEFORE the cache, so a
  * `true` cached under a real slug can never be re-served to a malformed one.
  */
-export function isPrivateTarget(
+function decision(
   target: RepoTarget,
-  opts: {
-    host?: string;
-    lookup?: VisibilityFn;
-    exec?: ExecFn;
-    cwd?: string;
-    timeoutMs?: number;
-  } = {},
-): Promise<boolean> {
+  isPrivate: boolean,
+  state: VisibilityState,
+): VisibilityDecision {
+  return { isPrivate, state, target };
+}
+
+function outcomeDecision(outcome: LookupOutcome, target: RepoTarget): VisibilityDecision {
+  if (outcome === LOOKUP_FAILED) return decision(target, false, "could-not-check");
+  if (outcome === true) {
+    // Private is a separate exemption, not evidence that the target is public.
+    return decision(target, true, "could-not-check");
+  }
+  return decision(target, false, "confirmed-public");
+}
+
+/**
+ * Ask the visibility question without losing the difference between a positive
+ * public answer and an unknown one. A private answer is returned separately as
+ * `isPrivate`; only `confirmed-public` may be used in the public-repository
+ * refusal wording.
+ */
+export async function visibilityForTarget(
+  target: RepoTarget,
+  opts: VisibilityOpts = {},
+): Promise<VisibilityDecision> {
   // A blank host names no forge, so it is read as absent once here: the shape
   // rule, the transport branch and the cache key all then agree that `""` is
   // github.com rather than "some other host", which is what let a `host: ""`
   // target waive the rule and still reach the lookup.
   const host = (opts.host ?? target.host) || undefined;
+  const effectiveTarget = withTargetMetadata(
+    { ...target, ...(host === undefined ? {} : { host }) },
+    target.source,
+    target.hostSource,
+  );
   const slug = targetSlug(target);
+  // A flag or endpoint names a slug but not its host. An origin fallback for a
+  // different repository is not evidence about the target's actual forge:
+  // neither a public nor a private answer from it may exempt the text check.
+  // The resolver marks a fallback for the SAME repository separately, so its
+  // answer is about the target itself; the refusal still discloses provenance.
+  const hostNotNamedByCommand =
+    opts.host === undefined &&
+    (target.hostSource === "unknown" ||
+      (target.hostSource === "origin" &&
+        (target.source === "flag" || target.source === "endpoint")));
+  if (hostNotNamedByCommand) {
+    traceOnce("public-hygiene: repository target has no command-named host — checking", slug);
+    return decision(effectiveTarget, false, "could-not-check");
+  }
   // Asked before the cache and before the transport: a slug the host does not
   // serve must not reach `gh`, must not reach an injected resolver, and must not
   // be served a cached `true` — the answer is refused on its shape alone.
   if (!namesHostedRepo(target, host)) {
     traceOnce(
-      `public-hygiene: ${slug} is not a repository ${host ?? GITHUB_HOST} serves — checking`,
+      "public-hygiene: repository target is not a repository the host serves — checking",
+      slug,
     );
-    return Promise.resolve(false);
+    return decision(effectiveTarget, false, "could-not-check");
   }
   // A host the resolver could not read is not evidence of github.com: `git
   // remote get-url` can hand back a bare slug or a path, and the resolver leaves
@@ -260,8 +351,8 @@ export function isPrivateTarget(
     // an unverified claim rather than a conservative one. Said once per slug —
     // the answer is derived from the host every time and never stored, so the
     // trace is the only thing a repeated call would duplicate.
-    traceOnce(`public-hygiene: ${slug} is on ${host}, not github.com — checking`);
-    return Promise.resolve(false);
+    traceOnce("public-hygiene: repository target is on a non-GitHub host — checking", slug);
+    return decision(effectiveTarget, false, "could-not-check");
   }
   const key = cacheKey(host, slug);
   const table = cacheTable();
@@ -271,15 +362,13 @@ export function isPrivateTarget(
     // point of caching the promise: twenty publishes in one repository ask
     // `gh` once.
     if (hit.answer === undefined) {
-      // Still in flight — the caller joins this lookup rather than starting
-      // another one, and gets the plain-boolean reading of the outcome.
-      return hit.pending.then((outcome) => (outcome === LOOKUP_FAILED ? false : outcome));
+      return outcomeDecision(await hit.pending, effectiveTarget);
     }
-    return Promise.resolve(hit.answer);
+    return outcomeDecision(hit.answer, effectiveTarget);
   }
   const lookup =
     opts.lookup ??
-    ((t: RepoTarget) => ghVisibility(t, opts.exec ?? execp, opts.cwd ?? ".", opts.timeoutMs));
+    ((t: RepoTarget) => ghVisibilityStrict(t, opts.exec ?? execp, opts.cwd ?? ".", opts.timeoutMs));
   // A bounded question: an executor that ignores the timeout it is handed must
   // not hang a tool_call hook, because a guard that hangs a session is a guard
   // an operator disables. A lookup that never answers comes back as
@@ -290,11 +379,16 @@ export function isPrivateTarget(
     // asked for 50 ms. With no bound from the caller this is the module default.
     opts.timeoutMs ?? VISIBILITY_TIMEOUT_MS,
     Promise.resolve()
-      .then(() => lookup(target))
+      .then(async () => {
+        const answer = await lookup(effectiveTarget);
+        // An injected resolver that returns anything other than a boolean has
+        // not answered the question; it is not a positive public answer.
+        return answer === true || answer === false ? answer : LOOKUP_FAILED;
+      })
       .catch((err: unknown) => {
         // The reason is a category, never repository text beyond the slug.
         traceWarn(
-          `public-hygiene: visibility lookup failed for ${slug} (${errName(err)}) — treating as public`,
+          `public-hygiene: visibility lookup failed for repository target (${errName(err)}) — visibility could not be checked; checking`,
         );
         return LOOKUP_FAILED;
       }),
@@ -321,9 +415,15 @@ export function isPrivateTarget(
     // `false` — public, check it — is an answer, and it stays.
     entry.answer = outcome;
   });
-  // The public surface is a plain boolean either way: a failed lookup means
-  // "check it", which is `false`, and that is the guard's rule, not a verdict.
-  return pending.then((outcome) => (outcome === LOOKUP_FAILED ? false : outcome));
+  return outcomeDecision(await pending, effectiveTarget);
+}
+
+/** The original boolean seam: only a positive private answer skips a check. */
+export function isPrivateTarget(target: RepoTarget, opts: VisibilityOpts = {}): Promise<boolean> {
+  return visibilityForTarget(target, opts).then(
+    (answer) => answer.isPrivate,
+    () => false,
+  );
 }
 
 /** A rejection's name/code, the only thing a trace may print about it. */
@@ -356,6 +456,26 @@ export async function ghVisibility(
   cwd: string,
   timeoutMs = VISIBILITY_TIMEOUT_MS,
 ): Promise<boolean> {
+  return readGhVisibility(target, exec, cwd, timeoutMs, false);
+}
+
+/** The decision path requires an explicit true or false, not a usage banner. */
+export async function ghVisibilityStrict(
+  target: RepoTarget,
+  exec: ExecFn,
+  cwd: string,
+  timeoutMs = VISIBILITY_TIMEOUT_MS,
+): Promise<boolean> {
+  return readGhVisibility(target, exec, cwd, timeoutMs, true);
+}
+
+async function readGhVisibility(
+  target: RepoTarget,
+  exec: ExecFn,
+  cwd: string,
+  timeoutMs: number,
+  strict: boolean,
+): Promise<boolean> {
   const { stdout } = await exec("gh", {
     argv: ["api", `repos/${target.owner}/${target.repo}`, "--jq", ".private"],
     cwd,
@@ -364,5 +484,9 @@ export async function ghVisibility(
   });
   // The answer is one word. Anything else — a usage banner on stdout, a page of
   // JSON, an empty body — said nothing, and "said nothing" is not "private".
-  return stdout.trim().toLowerCase() === "true";
+  const answer = stdout.trim().toLowerCase();
+  if (strict && answer !== "true" && answer !== "false") {
+    throw new Error("invalid visibility response");
+  }
+  return answer === "true";
 }

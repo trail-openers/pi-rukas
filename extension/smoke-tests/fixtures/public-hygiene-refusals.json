@@ -1,0 +1,94 @@
+{
+  "denylistPath": "/tmp/pi-rukas-hygiene-golden",
+  "rows": [
+    {
+      "id": "denylist-public",
+      "arm": "denylist",
+      "state": "confirmed-public",
+      "surface": "commit message",
+      "expected": "Refused: this publish would put private text in a public repository.\nA private-denylist entry matched the commit message (denylist line 4).\nRewrite the text without that term. The private denylist is at /tmp/pi-rukas-hygiene-golden (the entry that fired is line 4); the term itself is deliberately not repeated here, because this message reaches the transcript and the run log. If this publish is genuinely fine, an operator can set PI_ENSEMBLE_PUBLIC_HYGIENE=0."
+    },
+    {
+      "id": "denylist-unknown",
+      "arm": "denylist",
+      "state": "could-not-check",
+      "surface": "commit message",
+      "expected": "Refused: this publish could not be checked because the target's visibility could not be checked.\nTarget: other/proj on gitlab.example (repository from the -R/--repo flag; host taken from the clone's origin).\nA private-denylist entry matched the commit message (denylist line 4).\nThe text was held because a private-denylist entry matched.\nRewrite the text without that term. The private denylist is at /tmp/pi-rukas-hygiene-golden (the entry that fired is line 4); the term itself is deliberately not repeated here, because this message reaches the transcript and the run log. If this publish is genuinely fine, an operator can set PI_ENSEMBLE_PUBLIC_HYGIENE=0."
+    },
+    {
+      "id": "generic-public",
+      "arm": "generic",
+      "state": "confirmed-public",
+      "surface": "issue body",
+      "category": "home-path",
+      "expected": "Refused: this publish would put private text in a public repository.\nThe issue body contains a personal home directory path. This check is built in — it applies whether or not a denylist file exists, so there is no line to look up.\nRewrite the issue body to name the thing instead of the address or the path (an example address from RFC 5737 such as 192.0.2.10, or a placeholder like /home/dev/). If this publish is genuinely fine, an operator can set PI_ENSEMBLE_PUBLIC_HYGIENE=0."
+    },
+    {
+      "id": "generic-unknown",
+      "arm": "generic",
+      "state": "could-not-check",
+      "surface": "pull request body",
+      "category": "private-ipv4",
+      "expected": "Refused: this publish could not be checked because the target's visibility could not be checked.\nTarget: other/proj on gitlab.example (repository from the -R/--repo flag; host taken from the clone's origin).\nThe pull request body contains a private network address (10/8, 172.16/12, 192.168/16 or 100.64/10). This check is built in — it applies whether or not a denylist file exists, so there is no line to look up.\nThe text was held because the built-in private-data check matched.\nRewrite the pull request body to name the thing instead of the address or the path (an example address from RFC 5737 such as 192.0.2.10, or a placeholder like /home/dev/). If this publish is genuinely fine, an operator can set PI_ENSEMBLE_PUBLIC_HYGIENE=0."
+    },
+    {
+      "id": "unreadable-public",
+      "arm": "unreadable",
+      "state": "confirmed-public",
+      "surface": "body file",
+      "reason": "could not be read (EACCES)",
+      "expected": "Refused: this publish could not be checked, and an unchecked publish is not a clean one.\nThe body file could not be read (EACCES).\nFix why it could not be read and run the command again — put the body in a file under the working directory or the system temp dir and pass it with --body-file (for gh api, -F field=@file), or retry the git read. If this publish is genuinely fine, an operator can set PI_ENSEMBLE_PUBLIC_HYGIENE=0."
+    },
+    {
+      "id": "unreadable-unknown",
+      "arm": "unreadable",
+      "state": "could-not-check",
+      "surface": "push",
+      "reason": "the outgoing range could not be read",
+      "pushVerb": "push",
+      "expected": "Refused: this publish could not be checked because the target's visibility could not be checked.\nTarget: other/proj on gitlab.example (repository from the -R/--repo flag; host taken from the clone's origin).\nThe push the outgoing range could not be read.\nThe text was held because the push could not be read.\nFix why it could not be read and run the command again — check the source with `git push --dry-run` and `git log -1 <source>`, and run it from the repository the push publishes from, or retry the git read. If this publish is genuinely fine, an operator can set PI_ENSEMBLE_PUBLIC_HYGIENE=0."
+    },
+    {
+      "id": "denylist-unreadable-public",
+      "arm": "denylist-unreadable",
+      "state": "confirmed-public",
+      "reason": "EACCES",
+      "expected": "Refused: the private denylist could not be checked, and a publish without that check is not a checked one.\nReason: EACCES.\nFix the file (its path is /tmp/pi-rukas-hygiene-golden), or remove it to fall back to the built-in generic set. If this publish is genuinely fine, an operator can set PI_ENSEMBLE_PUBLIC_HYGIENE=0."
+    },
+    {
+      "id": "denylist-unreadable-unknown",
+      "arm": "denylist-unreadable",
+      "state": "could-not-check",
+      "reason": "EACCES",
+      "expected": "Refused: this publish could not be checked because the target's visibility could not be checked.\nTarget: other/proj on gitlab.example (repository from the -R/--repo flag; host taken from the clone's origin).\nThe private denylist could not be checked.\nReason: EACCES.\nFix the file (its path is /tmp/pi-rukas-hygiene-golden), or remove it to fall back to the built-in generic set. If this publish is genuinely fine, an operator can set PI_ENSEMBLE_PUBLIC_HYGIENE=0."
+    },
+    {
+      "id": "unseen-public",
+      "arm": "unseen",
+      "state": "confirmed-public",
+      "expected": "Refused: this command looks like a publish, but the public hygiene guard could not see the\npublish in it — no title, body, comment, field or commit message was reachable to check.\nAn unchecked publish is not a clean one, so this is a refusal rather than a pass.\nRun `gh` or `git` directly (without a wrapper or an interpreter such as `sudo`, `env`,\n`timeout`, `xargs`, `watch` or `python3 -c`), and pass the text with --body-file (for\n`gh api`, -F field=@file). If this publish is genuinely fine, an operator can set\nPI_ENSEMBLE_PUBLIC_HYGIENE=0."
+    },
+    {
+      "id": "unseen-unknown",
+      "arm": "unseen",
+      "state": "could-not-check",
+      "expected": "Refused: this publish could not be checked because the target's visibility could not be checked.\nTarget: other/proj on gitlab.example (repository from the -R/--repo flag; host taken from the clone's origin).\nThe command looks like a publish, but the public hygiene guard could not see the\npublish in it — no title, body, comment, field or commit message was reachable to check.\nAn unchecked publish is not a clean one, so this is a refusal rather than a pass.\nRun `gh` or `git` directly (without a wrapper or an interpreter such as `sudo`, `env`,\n`timeout`, `xargs`, `watch` or `python3 -c`), and pass the text with --body-file (for\n`gh api`, -F field=@file). If this publish is genuinely fine, an operator can set\nPI_ENSEMBLE_PUBLIC_HYGIENE=0."
+    },
+    {
+      "id": "self-public",
+      "arm": "self",
+      "state": "confirmed-public",
+      "surface": "push",
+      "reason": "Refused: this push could not be checked because the read failed.",
+      "expected": "Refused: this push could not be checked because the read failed."
+    },
+    {
+      "id": "self-unknown",
+      "arm": "self",
+      "state": "could-not-check",
+      "surface": "push",
+      "reason": "Refused: this publish could not be checked, and an unchecked publish is not a clean one.\nthe outgoing range could not be read",
+      "expected": "Refused: this publish could not be checked because the target's visibility could not be checked.\nTarget: other/proj on gitlab.example (repository from the -R/--repo flag; host taken from the clone's origin).\nPublish surface: push.\nthe outgoing range could not be read"
+    }
+  ]
+}

@@ -12,6 +12,7 @@ import { plain, visibleText } from "./lean-derive-inert.ts";
 import { WITHHELD } from "./lean-public-words.ts";
 import { publicTextProblem, readPublicDenylist } from "./public-denylist.ts";
 import { PublicHygieneError } from "./public-hygiene-config.ts";
+import { genericCategoryLabel } from "./public-hygiene-refusals.ts";
 import { redactSecrets } from "./secret-patterns.ts";
 import { trace } from "./trace.ts";
 import { forgePublishCheck } from "./work-driver-commit-hygiene.ts";
@@ -29,8 +30,18 @@ function spellings(reply: string): string {
 function ruleOf(text: string): string {
   const hit = publicTextProblem(text, readPublicDenylist());
   if (hit?.kind === "denylist") return `private denylist line ${String(hit.line)}`;
-  if (hit?.kind === "generic") return hit.category;
+  if (hit?.kind === "generic") return genericCategoryLabel(hit.category);
   return hit === undefined ? "public-hygiene check" : "unreadable private denylist";
+}
+
+/** The safe diagnostic shared by lean's derive and comment fallback paths. */
+export function publicTextWithheldTrace(err: unknown, text = ""): string {
+  if (err instanceof PublicHygieneError && err.diagnostic !== undefined) {
+    const d = err.diagnostic;
+    const target = d.targetName ?? "unknown";
+    return `${d.match}; surface=${d.surface}; visibility=${d.visibility}; target=${target}; refusal=${err.message}`;
+  }
+  return err instanceof PublicHygieneError ? ruleOf(text) : "the check could not run";
 }
 
 /** `text` as the adapter's own check would let it go to this run's forge, or `undefined`: it may not go. A
@@ -42,16 +53,13 @@ export async function checkedForPublish(
   try {
     const { forgeFor } = await import("./lean/io.ts");
     const forge = await forgeFor(repoRoot);
+    if (forge !== undefined) return await forge.checkPublicText("issue comment", text);
     return await forgePublishCheck("issue comment", text, "gh issue comment", {
       cwd: repoRoot,
       exec: execp,
-      ...(forge === undefined || forge.owner === "" || forge.repo === ""
-        ? {}
-        : { target: { owner: forge.owner, repo: forge.repo, host: forge.host } }),
     });
   } catch (err) {
-    const why = err instanceof PublicHygieneError ? ruleOf(text) : "the check could not run";
-    trace(`lean: public text withheld: ${why}`);
+    trace(`lean: public text withheld: ${publicTextWithheldTrace(err, text)}`);
     return undefined;
   }
 }
