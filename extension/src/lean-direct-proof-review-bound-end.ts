@@ -14,10 +14,10 @@
  * bound's own record into a throw.
  *
  * The salvage reads a bounded head-and-tail selection of finding evidence so an early finding is
- * not lost to a tail-only read. The existing `PROOF_MAX_FINDINGS` cap still governs valid findings,
- * check probes and verdict rows; prose rows have their own disclosure cap. The reason's disclosure
- * is a fixed number of rows plus one `+K more` clause, while `total` counts every shaped line in the
- * retained selection.
+ * not lost to a tail-only read. The existing `PROOF_MAX_FINDINGS` cap still governs the durable
+ * valid-finding set, check probes and verdict rows; a budget stop's handback instead retains every
+ * valid finding. Prose rows have their own disclosure cap. The reason's disclosure is a fixed number
+ * of rows plus one `+K more` clause, while `total` counts every shaped line in the retained selection.
  *
  * What a salvage decides about the review is split from what it reads out of the bytes, and the
  * split is the whole contract of this file: a bound that ENDED the child mid-work says the review
@@ -118,8 +118,8 @@ export interface BoundEndKept {
    *   `notRun` is what makes that structural: `blockingOf` asks `verdict.proven` and the severity,
    *   and a never-run check is not proven. */
   judged: Judged[];
-  /** The rows the handback discloses, built once here from the same findings the reason's KEPT
-   *   clause was built from, so the two channels cannot describe different sets. */
+  /** The rows the handback discloses. Non-budget stops use the durable finding set; budget stops
+   *   retain every valid finding, while the reason's KEPT clause remains a bounded disclosure. */
   rows: string[];
   /** The grammar-valid findings the clause shows — the kept count every done decision takes its
    *   shape from (`rows` is a disclosure, so it is bounded, and a cap is a rule about DISPLAY). */
@@ -171,8 +171,8 @@ export async function keepBoundEndFindings(
   const all = read.valid
     .map((f) => ({ ...treeRelative(child.scratch, f), claim: redactSalvage(f.claim) }))
     .sort((a, b) => PROOF_SEVERITIES.indexOf(a.severity) - PROOF_SEVERITIES.indexOf(b.severity));
-  // Keep the established valid-finding cap. The input window bounds the work; overflow stays in
-  // `total` and the disclosure rather than becoming an unbounded durable record.
+  // Keep the established valid-finding cap for the durable record. The input window bounds the
+  // work; overflow stays in `total` and the disclosure rather than becoming an unbounded record.
   const stated = all.slice(0, PROOF_MAX_FINDINGS);
   const written: string[] = [];
   for (const f of stated)
@@ -199,15 +199,15 @@ export async function keepBoundEndFindings(
       why: `ended by the ${bound} bound before its check ran`,
     },
   }));
-  // One cap rule for the whole arm: every field below is read off `stated`, so the `trackedAt`
-  // probes, the check-file read, the record and the disclosure all describe the same findings.
+  // The durable fields read off `stated`; a budget stop's handback rows additionally use `all`, so
+  // no filed valid finding disappears from AC2's disclosure.
   return {
     total: read.shaped,
     stated,
     laid,
     laidPaths,
     rows: [
-      ...boundEndSalvageRows(stated),
+      ...boundEndSalvageRows(budgetStop ? all : stated),
       ...(budgetStop
         ? statedLines
             .slice(0, BOUND_END_DISCLOSURE_STATED_ROWS)
@@ -299,9 +299,9 @@ function claimRowsFor(text: string | undefined, checks: number): string[] {
 export type SalvageRow = Pick<ProofFinding, "severity" | "claim">;
 
 /** The kept findings as the handback's rows: severity and claim, clipped per row by the shared
- *  `neutraliseEvidence` bound. The arm and handback cap their rows and say what fell off, so the
- *  disclosure does not silently lose the overflow. The reason's KEPT clause has its own row cap, because a
- *  reason is read at a terminal — the point where two ceilings are one fact, not two. */
+ *  `neutraliseEvidence` bound. Non-budget stops cap their rows and say what fell off; a budget stop
+ *  retains every valid finding for AC2. The reason's KEPT clause has its own row cap, because a reason
+ *  is read at a terminal — the point where two ceilings are one fact, not two. */
 export function boundEndSalvageRows(rows: readonly SalvageRow[]): string[] {
   return rows.map(({ severity, claim }) =>
     neutraliseEvidence(`${severity} ${redactSalvage(claim)}`),
