@@ -12,6 +12,8 @@ import {
   realpathSync,
 } from "node:fs";
 import path from "node:path";
+import { REQUIRED_OUTPUT_SUMMARY } from "./report-completeness.ts";
+import { readRequiredOutputSectionContent } from "./required-output-sections.ts";
 import type {
   RequiredOutputBaseline,
   RequiredOutputCheck,
@@ -64,6 +66,11 @@ function git(args: string[], cwd: string): string {
   });
 }
 
+/** Git path records and fingerprints use repository-root-relative names from every cwd. */
+function repositoryRoot(cwd: string): string {
+  return git(["rev-parse", "--show-toplevel"], cwd).trim();
+}
+
 /** Fingerprint a path without following a symlink or escaping the dispatch tree. */
 function fingerprint(cwd: string, rel: string): string {
   const root = realpathSync(cwd);
@@ -99,7 +106,7 @@ export function captureRequiredOutputBaseline(
   const head = captureRequiredOutputBase(spec);
   if (head === null || head === undefined) return null;
   try {
-    const cwd = spec.cwd ?? process.cwd();
+    const cwd = repositoryRoot(spec.cwd ?? process.cwd());
     const tracked = git(["diff", "--no-renames", "--name-only", "-z", "HEAD"], cwd);
     const untracked = git(["ls-files", "--others", "--exclude-standard", "-z"], cwd);
     const files: Record<string, string> = {};
@@ -149,15 +156,25 @@ function changedFiles(
   if (baseline !== undefined && base !== undefined && base !== baseline.head)
     throw new Error("the dispatch base and its captured baseline disagree");
   const at = baseline?.head ?? base ?? "HEAD";
-  const tracked = git(["diff", "--no-renames", "--name-only", "-z", at], cwd);
-  const untracked = git(["ls-files", "--others", "--exclude-standard", "-z"], cwd);
+  const root = repositoryRoot(cwd);
+  const tracked = git(["diff", "--no-renames", "--name-only", "-z", at], root);
+  const untracked = git(["ls-files", "--others", "--exclude-standard", "-z"], root);
   const current = new Set([...outputPaths(tracked), ...outputPaths(untracked)]);
   if (baseline === undefined) return [...current];
   const candidates = new Set([...current, ...Object.keys(baseline.files)]);
   return [...candidates].filter((rel) => {
     const before = baseline.files[rel];
-    return before === undefined || before !== fingerprintOrAbsent(cwd, rel);
+    return before === undefined || before !== fingerprintOrAbsent(root, rel);
   });
+}
+
+function claimedChangedFiles(report: string, item: RequiredOutputItem): string[] | undefined {
+  const content = readRequiredOutputSectionContent(report, item);
+  if (content === undefined) return undefined;
+  return content
+    .split(/\r\n|\n|\r/)
+    .map((line) => line.trim())
+    .filter((line) => line !== "" && line !== REQUIRED_OUTPUT_SUMMARY);
 }
 
 function sameStrings(actual: readonly string[], expected: readonly string[]): boolean {
@@ -203,9 +220,11 @@ export interface RequiredOutputVerifyOptions {
   base?: string | null;
   /** Pre-child fingerprints for a dirty dispatch tree. */
   baseline?: RequiredOutputBaseline | null;
+  /** Final report, used to check a changed-files claim when the caller supplied one. */
+  report?: string;
 }
 
-/** Verify only values the harness derives itself, never a child-supplied claim. */
+/** Verify harness-derived values and any changed-files claim against them. */
 export function verifyRequiredOutputs(
   declaration: readonly RequiredOutputItem[],
   cwd: string,
@@ -240,7 +259,17 @@ export function verifyRequiredOutputs(
         const actual = changedFor();
         const expected =
           raw.expected !== undefined && Array.isArray(raw.expected) ? raw.expected : raw.paths;
-        const ok = expected === undefined || sameStrings(actual, expected);
+        const claimed =
+          options.report === undefined ? undefined : claimedChangedFiles(options.report, raw);
+        const expectedMatches = expected === undefined || sameStrings(actual, expected);
+        const claimMatches = claimed === undefined || sameStrings(actual, claimed);
+        const ok = expectedMatches && claimMatches;
+        const mismatch =
+          expected !== undefined && !expectedMatches
+            ? `expected ${expected.join(", ") || "no paths"}`
+            : claimed !== undefined && !claimMatches
+              ? `child claim ${claimed.join(", ") || "no paths"}`
+              : "";
         out.push({
           name,
           kind,
@@ -249,7 +278,7 @@ export function verifyRequiredOutputs(
           value: actual,
           detail: ok
             ? `harness git diff: ${actual.join(", ") || "no paths"}`
-            : `harness git diff contains ${actual.join(", ") || "no paths"}; expected ${expected?.join(", ") || "no paths"}`,
+            : `harness git diff contains ${actual.join(", ") || "no paths"}; ${mismatch}`,
         });
       } else {
         const count = fileLineCount(raw, cwd);

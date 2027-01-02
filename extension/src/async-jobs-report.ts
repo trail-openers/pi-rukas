@@ -8,7 +8,7 @@ import { dispatchReportDone } from "./dispatch-report-done.ts";
 import { gateIntegrityReport } from "./gate-integrity.ts";
 import { formatPlanChildDurationFailure } from "./plan-child-timing.ts";
 import { reportRefusalCommand } from "./refusal-loop-detector.ts";
-import { isTruncatedNarration } from "./report-completeness.ts";
+import { hasProcessExitFailure, isTruncatedNarration } from "./report-completeness.ts";
 import { requiredOutputReportLine } from "./required-outputs.ts";
 import { endedAtVerdictStop } from "./spawn-review-bounds.ts";
 import { type DispatchResult, isRateLimit429Msg } from "./types.ts";
@@ -266,6 +266,8 @@ export function describeOutcome(result: DispatchResult): {
         : "Provider request error: (no error message captured from pi-ai)",
     };
   }
+  if (hasProcessExitFailure(result))
+    return { status: `FAILED (exit ${result.exitCode ?? "?"})`, bodyPrefix: null };
   if ((result.requiredOutputCheck ?? result.requiredOutputs)?.status === "missing") {
     return {
       status: "INCOMPLETE (required outputs missing or not verified)",
@@ -365,12 +367,13 @@ export function formatSingleReport(
   // narration-shaped tail is a warning, never a failure: the run's own
   // evidence (exit 0, no error) stays intact, the badge only adds what to do.
   const truncated =
-    (result.requiredOutputCheck ?? result.requiredOutputs)?.status === "truncated" ||
-    (!result.killCause &&
-      !result.errorStop &&
-      result.text !== undefined &&
-      result.text.trim().length > 0 &&
-      isTruncatedNarration(result.text, turns));
+    !hasProcessExitFailure(result) &&
+    ((result.requiredOutputCheck ?? result.requiredOutputs)?.status === "truncated" ||
+      (!result.killCause &&
+        !result.errorStop &&
+        result.text !== undefined &&
+        result.text.trim().length > 0 &&
+        isTruncatedNarration(result.text, turns)));
 
   const requiredLine = requiredOutputReportLine(result);
   const head = `[ensemble:async] Subagent \`${label}\` (job ${jobId}) ${status} — ${turns} turns, ${elapsed}${fmtObservedWork(result)}${fmtUsage(result)}${truncated ? truncationBadge(result) : ""}${requiredLine ? ` — ${requiredLine}` : ""}`;

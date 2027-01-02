@@ -7,7 +7,7 @@ export const TRUNCATION_TURN_THRESHOLD = 80;
 // a required section, or a fenced example. Level-one headings start a new
 // top-level report; level-two-and-deeper headings are section content.
 const COMPLETION_MARKER_RE = /^(?:task complete\b|status\s*:|all tests pass\b|offline gate\b)/i;
-const REQUIRED_OUTPUT_SUMMARY = "Task complete: required outputs delivered.";
+export const REQUIRED_OUTPUT_SUMMARY = "Task complete: required outputs delivered.";
 
 interface Fence {
   char: "`" | "~";
@@ -91,6 +91,13 @@ export function isExplicitReportCut(
     result.exitCode === null ||
     (result.exitCode !== undefined && result.exitCode !== 0)
   );
+}
+
+/** A non-zero (or signal-terminated) process exit is a failure, not a report-shape verdict. */
+export function hasProcessExitFailure(
+  result: Pick<import("./types.ts").DispatchResult, "exitCode">,
+): boolean {
+  return result.exitCode !== undefined && result.exitCode !== 0;
 }
 
 /** True for a long run whose final text has no completion-shaped summary. */

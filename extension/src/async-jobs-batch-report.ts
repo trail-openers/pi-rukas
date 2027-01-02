@@ -29,6 +29,7 @@ import {
   truncationBadge,
 } from "./async-jobs-report.ts";
 import { gateIntegrityReport } from "./gate-integrity.ts";
+import { hasProcessExitFailure } from "./report-completeness.ts";
 import { requiredOutputReportLine } from "./required-outputs.ts";
 import type { DispatchResult } from "./types.ts";
 
@@ -59,6 +60,7 @@ export function formatBatchReport(input: BatchReportInput): string {
     (m) =>
       !("failed" in m.result) &&
       (m.result.requiredOutputCheck ?? m.result.requiredOutputs) !== undefined &&
+      !hasProcessExitFailure(m.result) &&
       !dispatchReportDone(m.result),
   );
   const tokenTag = totalTokens > 0 ? ` · ${fmtTokens(totalTokens)} tokens` : "";
@@ -83,11 +85,12 @@ export function formatBatchReport(input: BatchReportInput): string {
     // #546 — the same truncation tag the single-job report earns, so a
     // narration-tail child cannot hide inside a batch.
     const truncated =
-      (m.result.requiredOutputCheck ?? m.result.requiredOutputs)?.status === "truncated" ||
-      (!m.result.killCause &&
-        !m.result.errorStop &&
-        text !== "" &&
-        isTruncatedNarration(text, turns));
+      !hasProcessExitFailure(m.result) &&
+      ((m.result.requiredOutputCheck ?? m.result.requiredOutputs)?.status === "truncated" ||
+        (!m.result.killCause &&
+          !m.result.errorStop &&
+          text !== "" &&
+          isTruncatedNarration(text, turns)));
     const badge = truncated ? truncationBadge(m.result) : "";
     const requiredLine = requiredOutputReportLine(m.result);
     const gitTail = m.gitLine ? `\n${m.gitLine}` : "";

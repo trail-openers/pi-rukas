@@ -96,9 +96,11 @@ export function checkRequiredOutputs(
   for (const item of items) {
     const name = nameOf(item);
     const verified = harnessVerified(item);
-    const section = verified
-      ? { present: true, empty: false }
-      : readRequiredOutputSection(result.text ?? "", item);
+    const declaredSection = readRequiredOutputSection(result.text ?? "", item);
+    // Harness-derived items do not require a child section, but a section the
+    // child does supply is still a labelled claim and must not be empty.
+    const section =
+      verified && !declaredSection.present ? { present: true, empty: false } : declaredSection;
     if (!section.present) missing.push(name);
     else if (section.empty) {
       empty.push(name);
@@ -314,7 +316,11 @@ export async function finalizeRequiredOutputs(
       check = checkRequiredOutputs(result, items);
     }
   }
-  const verification = verifyRequiredOutputs(items, cwd, { base, baseline });
+  const verification = verifyRequiredOutputs(items, cwd, {
+    base,
+    baseline,
+    report: result.text,
+  });
   const failed = verification.filter((row) => row.status === "failed").map((row) => row.name);
   check.failed = failed;
   if (verification.length > 0) check.verification = verification;

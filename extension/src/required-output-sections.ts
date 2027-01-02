@@ -88,6 +88,18 @@ export interface RequiredOutputSection {
   empty: boolean;
 }
 
+/** Return the last matching section's content, or undefined when its label is absent. */
+export function readRequiredOutputSectionContent(
+  text: string,
+  item: RequiredOutputItem,
+): string | undefined {
+  const wanted = labelKey(nameOf(item));
+  const matches = sections(text).filter(
+    (section) => section.level === 2 && labelKey(section.name) === wanted,
+  );
+  return matches.at(-1)?.content.join("\n");
+}
+
 /** Read one declared label, never free prose. The last real section wins. */
 export function readRequiredOutputSection(
   text: string,
