@@ -6,16 +6,18 @@
  * The group is ONE claim ("this angle made reporter calls and delivered
  * nothing"), carried by `delivered` with `ok: false`. The guard is the only
  * thing between a hand-edited `pi-plan-cache` file and a verbatim filing, so an
- * invalid marker value or a marker on an ok angle is a MISS. Legacy failed
- * shapes keep their existing cache compatibility; `angleDegraded` separately
- * decides which failure is the child-reporting degraded verdict.
+ * invalid marker value or a marker on an ok angle is a MISS. Legacy transport
+ * and preflight shapes keep their cache compatibility; killed, cut and arbitrary
+ * marker pairs do not. `angleDegraded` separately decides which failure is the
+ * child-reporting degraded verdict.
  *
  * The group used to carry a companion extraction count and the child's cost,
  * which no consumer read; requiring them made a genuine degraded entry whose
  * replay carried no usage a permanent MISS that re-dispatches on every confirm.
  * So a group with neither of them is asserted a HIT here — the row that keeps the
- * leak #2701 exists to close from reopening. Retired companion fields are inert;
- * the optional usage figures are validated because the reviewer summary reads them.
+ * leak #2701 exists to close from reopening. The pre-filter count is validated
+ * against the finding's delivery state; optional usage figures are validated
+ * because the reviewer summary reads them.
  *
  * Absence is the other half and is a real answer: an entry written before the
  * group existed (and every hand-written fixture without the marker) must stay a
@@ -27,6 +29,7 @@
  * `entry()` plus a mutation — so a row is one field, not one scenario.
  */
 
+import { PLAN_KILLED_FAILURE } from "../src/plan-findings.ts";
 import { isCacheEntry } from "../src/plan-investigation-guard.ts";
 
 let exit = 0;
@@ -123,8 +126,8 @@ console.log("the delivery group as the barrier writes it:");
     "a producer-shaped zero pre-filter count is a HIT",
   );
   assert(
-    isCacheEntry(entry({ ...degraded(), extractedItems: 3, cost: 0.42 })) === true,
-    "a legacy companion count remains inert beside the delivery marker",
+    isCacheEntry(entry({ ...degraded(), extractedItems: 3, cost: 0.42 })) === false,
+    "a degraded marker with a positive pre-filter count is a cache MISS",
   );
   const okWithNothing = { ...delivered(), ok: false, failure: "provider error mid-stream" };
   assert(
@@ -169,9 +172,9 @@ console.log("an incoherent marker is a MISS — one field, one row:");
 
 console.log("what the marker is allowed to look like alongside other fields:");
 {
-  // Older producers wrote the marker on other failed shapes. The cache guard
-  // keeps those entries readable; the narrower angleDegraded predicate decides
-  // which failure is the child-reporting degraded verdict.
+  // Older producers wrote the marker on transport and preflight shapes. The
+  // cache guard keeps those entries readable; the narrower angleDegraded
+  // predicate decides which failure is the child-reporting degraded verdict.
   const providerErrWithGroup = {
     ...degraded(),
     failure: "provider error mid-stream",
@@ -182,7 +185,6 @@ console.log("what the marker is allowed to look like alongside other fields:");
   );
   const markerWithStrayFields = {
     ...degraded(),
-    extractedItems: "0",
     cost: "0.42",
     bytes: "a key no producer writes",
   };
@@ -191,16 +193,27 @@ console.log("what the marker is allowed to look like alongside other fields:");
     "unrelated stray fields remain inert when the delivery group is coherent",
   );
   assert(
+    isCacheEntry(entry({ ...degraded(), extractedItems: "0" })) === false,
+    "a malformed pre-filter count is a MISS even beside a marker",
+  );
+  assert(
     isCacheEntry(entry({ ...delivered(), extractedItems: "0" })) === false,
     "a non-numeric pre-filter count used without a marker is a MISS",
   );
   const markerWithItems = {
     ...degraded(),
+    failure: "provider error mid-stream",
     toolUses: [{ kind: "edge-case", text: "x", angle: "a" }],
   };
   assert(
     isCacheEntry(entry(markerWithItems)) === true,
-    "a legacy marker beside items remains a cache HIT",
+    "a legacy transport marker beside items remains a cache HIT",
+  );
+  assert(
+    isCacheEntry(
+      entry({ ...degraded(), toolUses: [{ kind: "edge-case", text: "x", angle: "a" }] }),
+    ) === false,
+    "a degraded marker beside retained items is a cache MISS",
   );
   const markerWithoutFailure = {
     name: "a",
@@ -210,8 +223,36 @@ console.log("what the marker is allowed to look like alongside other fields:");
     delivered: false,
   };
   assert(
-    isCacheEntry(entry(markerWithoutFailure)) === true,
-    "a legacy marker without a failure string remains a cache HIT",
+    isCacheEntry(entry(markerWithoutFailure)) === false,
+    "a marker without a producer failure string is a cache MISS",
+  );
+  assert(
+    isCacheEntry(entry({ ...degraded(), failure: PLAN_KILLED_FAILURE })) === false,
+    "a marker on the killed shape is a cache MISS",
+  );
+  assert(
+    isCacheEntry(entry({ ...degraded(), failure: "hand-edited verdict" })) === false,
+    "an arbitrary marker/failure pair is a cache MISS",
+  );
+}
+
+console.log("the pre-filter count agrees with the finding's delivery state:");
+{
+  assert(
+    isCacheEntry(entry({ ...delivered(), extractedItems: 0 })) === false,
+    "an ok finding with retained items and a zero pre-filter count is a MISS",
+  );
+  assert(
+    isCacheEntry(entry({ ...delivered(), extractedItems: 0, toolUses: [] })) === false,
+    "an ok finding with a zero pre-filter count is a MISS even after filtering",
+  );
+  assert(
+    isCacheEntry(entry({ ...delivered(), extractedItems: 1 })) === true,
+    "an ok finding with a positive count survives post-filter emptying",
+  );
+  assert(
+    isCacheEntry(entry({ ...delivered(), extractedItems: 0, toolUses: [], ok: false })) === true,
+    "a failed zero-item finding without a marker remains a HIT",
   );
 }
 

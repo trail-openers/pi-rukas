@@ -137,6 +137,10 @@ export function angleDelivered(f: {
   ) {
     return false;
   }
+  // A kill's zero count is an artefact, not a delivery verdict. Keep this
+  // exception ahead of extractedItems; allAnglesFailedHalt still applies its
+  // separate cut-plus-kill precedence. An explicit delivery marker still wins.
+  if (f.failure === PLAN_KILLED_FAILURE) return true;
   // The barrier's pre-filter count survives NEVER CLAIM and the operator-line
   // stages. A delivered angle can therefore have an empty post-filter array
   // without becoming non-delivering.

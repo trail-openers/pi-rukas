@@ -4,11 +4,13 @@
 import { findingFromDispatch } from "../src/plan-angle-finding.ts";
 import { degradedRows, planAngleDisclosure } from "../src/plan-degraded.ts";
 import {
+  PLAN_CUT_SHORT_FAILURE,
   PLAN_DEGRADED_FAILURE,
   PLAN_KILLED_FAILURE,
   type AngleFindings,
 } from "../src/plan-findings.ts";
 import { reaskDegradedAngles } from "../src/plan-degraded-reask.ts";
+import { allAnglesFailedHalt } from "../src/plan-driver-halt.ts";
 import { draftSpec } from "../src/plan-draft.ts";
 import { gapGatePrompt } from "../src/plan-gate-prompt.ts";
 import { isCacheEntry } from "../src/plan-investigation-guard.ts";
@@ -52,6 +54,48 @@ const result = (patch: Partial<DispatchResult> = {}): DispatchResult => ({ ...ba
   assert(finding.ok === false, "a killed angle is not ok even with a retained item");
   assert(finding.failure === PLAN_KILLED_FAILURE, "a killed angle keeps its kill failure");
   assert(finding.delivered === undefined, "a killed angle has no degraded delivery marker");
+}
+
+// A fresh zero-item kill keeps the aggregate guard's killed-angle exception.
+{
+  const killed = findingFromDispatch("killed", result({ killCause: "timeout" }));
+  const ended = findingFromDispatch("ended", result({ endedAsDone: "reported" }));
+  assert(
+    killed.extractedItems === 0 && ended.extractedItems === 0,
+    "both fresh kill shapes record the zero pre-filter count",
+  );
+  const halt = allAnglesFailedHalt({
+    type: "bug",
+    descriptor: "fresh killed angles",
+    findings: [killed, ended],
+    priorContext: [],
+    failedAngles: [],
+    timings: () => [],
+  });
+  assert(
+    halt === undefined,
+    "fresh killCause and endedAsDone findings do not trigger an all-failed halt",
+  );
+  const cut: AngleFindings = {
+    name: "cut",
+    ok: false,
+    text: "",
+    toolUses: [],
+    extractedItems: 0,
+    failure: PLAN_CUT_SHORT_FAILURE,
+  };
+  const cutHalt = allAnglesFailedHalt({
+    type: "bug",
+    descriptor: "cut plus kill",
+    findings: [cut, killed],
+    priorContext: [],
+    failedAngles: [],
+    timings: () => [],
+  });
+  assert(
+    cutHalt?.filingFailure?.reason === "skipped-all-angles-failed",
+    "a cut plus a zero-item kill retains the all-failed halt",
+  );
 }
 
 // Transport/provider failures are not the child-reporting degraded shape.
@@ -157,7 +201,7 @@ const result = (patch: Partial<DispatchResult> = {}): DispatchResult => ({ ...ba
 }
 
 // A producer degraded marker is a hit; impossible marker shapes and malformed
-// counts are misses, while legacy failed-shape markers remain readable.
+// counts are misses, while legacy transport and preflight markers remain readable.
 function entry(finding: Record<string, unknown>): Record<string, unknown> {
   return {
     key: "k",
@@ -183,8 +227,14 @@ const degraded = {
     "a legacy provider marker remains a cache hit without becoming degraded",
   );
   assert(
-    isCacheEntry(entry({ ...degraded, toolUses: [{ kind: "edge-case", text: "x", angle: "a" }] })) === true,
-    "a legacy item-bearing marker remains a cache hit",
+    isCacheEntry(
+      entry({
+        ...degraded,
+        failure: "provider error mid-stream",
+        toolUses: [{ kind: "edge-case", text: "x", angle: "a" }],
+      }),
+    ) === true,
+    "a legacy item-bearing transport marker remains a cache hit",
   );
   assert(
     isCacheEntry(entry({
@@ -193,8 +243,16 @@ const degraded = {
       text: "prose",
       toolUses: [],
       delivered: false,
-    })) === true,
-    "a legacy delivery verdict without a failure string remains a cache hit",
+    })) === false,
+    "a delivery verdict without a producer failure is a cache miss",
+  );
+  assert(
+    isCacheEntry(entry({ ...degraded, failure: "hand-edited verdict" })) === false,
+    "an arbitrary hand-edited delivery verdict is a cache miss",
+  );
+  assert(
+    isCacheEntry(entry({ ...degraded, failure: PLAN_KILLED_FAILURE })) === false,
+    "a marker on a killed finding is a cache miss",
   );
   assert(
     isCacheEntry(entry({

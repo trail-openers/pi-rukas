@@ -5,7 +5,11 @@ import {
   EXCLUSION_TITLE_MAX_CHARS,
 } from "./plan-duplicate-disclosure.ts";
 import { isIssueState } from "./plan-duplicate-self.ts";
-import { PLAN_CUT_SHORT_FAILURE, PLAN_DEGRADED_FAILURE } from "./plan-findings.ts";
+import {
+  PLAN_CUT_SHORT_FAILURE,
+  PLAN_DEGRADED_FAILURE,
+  PLAN_KILLED_FAILURE,
+} from "./plan-findings.ts";
 /**
  * plan-investigation-guard — the shape guard for a cached /plan dry run (#1377).
  *
@@ -149,27 +153,59 @@ const isToolUse = (x: unknown): boolean =>
  * asserts a hole the barrier cannot have written, and a `delivered` that is not
  * the literal `false` is no marker this producer emits.
  *
- * A marker requires `ok: false`; the exact degraded failure requires the marker.
- * Older producers also wrote the marker on other failed shapes, so those legacy
- * entries remain readable and `angleDegraded` makes the narrower delivery
- * judgement. The pre-filter count is validated when it is used without a
- * marker; older entries without it remain valid. Other stray fields remain inert. The optional
- * `usage` figures, including cost, are validated separately because the reviewer
- * summary and operator report read them.
+ * A marker requires `ok: false` and a producer-compatible failure. The exact
+ * degraded failure requires the marker, no retained items and a zero count.
+ * Older producers also wrote the marker on transport and preflight shapes, so
+ * those legacy entries remain readable; kills, cuts and arbitrary verdict pairs
+ * are misses. `extractedItems` is validated in every finding: it is a nonnegative
+ * integer, never smaller than the post-filter item count, and cannot be zero on
+ * an ok finding. Older entries without it remain valid. Other stray fields remain
+ * inert. The optional `usage` figures, including cost, are validated separately
+ * because the reviewer summary and operator report read them.
  */
 const isDeliveryGroup = (x: Record<string, unknown>): boolean => {
-  const validCount =
-    x.extractedItems === undefined ||
-    (typeof x.extractedItems === "number" &&
-      Number.isSafeInteger(x.extractedItems) &&
-      x.extractedItems >= 0);
-  if (x.delivered === undefined) {
-    return validCount && x.failure !== PLAN_DEGRADED_FAILURE;
+  const count = x.extractedItems;
+  if (
+    count !== undefined &&
+    (typeof count !== "number" || !Number.isSafeInteger(count) || count < 0)
+  ) {
+    return false;
   }
-  // Older producers also wrote this marker on other failed shapes. Keep those
-  // cache entries readable; angleDegraded, not the cache guard, decides which
-  // failure is the child-reporting degraded verdict.
-  return x.delivered === false && x.ok === false;
+  const itemCount = Array.isArray(x.toolUses) ? x.toolUses.length : 0;
+  // The count is pre-filter evidence; post-filtering can only remove items.
+  if (count !== undefined && (count < itemCount || (count === 0 && itemCount > 0))) {
+    return false;
+  }
+  const failure = x.failure;
+  const childReporterMissing = isStr(failure) && failure.startsWith("0 report_plan_item calls");
+  const preflightReporterMissing =
+    isStr(failure) && failure.startsWith("reporter extension missing:");
+  if (
+    (failure === PLAN_CUT_SHORT_FAILURE || childReporterMissing || preflightReporterMissing) &&
+    ((count !== undefined && count !== 0) || itemCount > 0)
+  ) {
+    return false;
+  }
+  if (x.delivered === undefined) {
+    if (failure === PLAN_DEGRADED_FAILURE || (x.ok === true && count === 0)) return false;
+    return true;
+  }
+  if (x.delivered !== false || x.ok !== false) return false;
+  if (failure === PLAN_KILLED_FAILURE || failure === PLAN_CUT_SHORT_FAILURE) return false;
+  if (failure === PLAN_DEGRADED_FAILURE) {
+    return (count === undefined || count === 0) && itemCount === 0;
+  }
+  // Older producers wrote the marker on transport failures and the preflight
+  // shape. Those records remain readable, but kills, cuts, child reporter-
+  // missing failures and arbitrary hand-edited verdicts were never producer-
+  // written markers. A count beside those legacy markers was not written either.
+  if (
+    failure === "provider error mid-stream" ||
+    (isStr(failure) && failure.startsWith("dispatch failed or timed out"))
+  ) {
+    return count === undefined;
+  }
+  return preflightReporterMissing && count === undefined && itemCount === 0;
 };
 
 const isNonNegativeFinite = (x: unknown): boolean =>
