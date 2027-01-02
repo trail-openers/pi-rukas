@@ -68,15 +68,17 @@ export const DIRECT_BASE_SKIP_REASON =
   "base legs skipped: insufficient cycle room for the gate and review reserves";
 
 /**
- * Base comparisons need the review's reserve in the gate's own deadline share. A zero-reserve gate
- * is already inside review and can spend all remaining room, so no finite-deadline base leg is safe.
+ * Base comparisons need their own reserve in addition to the review's. A direct gate has already
+ * set aside its review share in `reserveMs`; an adoption's zero-reserve clock has not, so it needs
+ * both reserves before a base leg is safe.
  */
 export function directBaseLegsSkipped(
   deadlineLeft: number,
   reserveMs: number = REVIEW_DEADLINE_RESERVE_MS,
 ): boolean {
   if (!Number.isFinite(deadlineLeft)) return false;
-  return reserveMs === 0 || deadlineLeft < REVIEW_DEADLINE_RESERVE_MS;
+  const needed = REVIEW_DEADLINE_RESERVE_MS * (reserveMs === 0 ? 2 : 1);
+  return deadlineLeft < needed;
 }
 
 /**

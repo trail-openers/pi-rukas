@@ -45,6 +45,7 @@ import {
 import { type Leg, refused } from "./lean-direct-leg.ts";
 import { directLegReason, directReason, directVerdictOf } from "./lean-direct-reason.ts";
 import { legLedger, resetGateTree } from "./lean-direct-tree.ts";
+import type { DirectVerifyCtx } from "./lean-direct-verify-types.ts";
 import { ROSTER_NO_PASS, passedNothing } from "./lean-roster-no-pass.ts";
 import { UNPREPARED_GATE, detectedNote } from "./lean-unprepared.ts";
 import { assertSafeRef } from "./lean/../worktree-loss.ts";
@@ -105,31 +106,6 @@ export interface DirectVerify extends DirectVerifyMeasures {
    * no tier decided, and for a tier that was red at the base too.
    */
   tierRed?: DirectTierRed;
-}
-
-/** What the gate needs to know about the run: its branch, its base commit, and its contract source. */
-export interface DirectRun {
-  branch: string;
-  baseSha: string;
-  /** The host's cycle deadline, or `undefined` when the run has none: every gate leg is clamped to
-   *  it. Required, so a caller cannot drop the clamp by leaving it out. */
-  deadlineMs: number | undefined;
-  /** The derived contract, when the run has one — read by the spec accessor the criteria come from. */
-  derivedSpec?: import("./lean/state-derived-spec.ts").DerivedSpec;
-  /** The run is unprepared (`lean-unprepared.ts`): the gate's one leg is the roster, by a detected command. */
-  notConfigured?: boolean;
-}
-
-/** The slice of the run the gate reads: where the repo is, and which commit the run owns. */
-export interface DirectVerifyCtx {
-  repoRoot: string;
-  issue: number;
-  run: DirectRun;
-  /** The run's clock; the deadline is read against it. */
-  now: () => number;
-  /** Room the gate leaves before the deadline on top of the handoff allowance: `directGateReserveMs`
-   *  in `direct`, 0 for a gate already inside review (the adoption's). */
-  reserveMs: number;
 }
 
 /**
@@ -507,4 +483,5 @@ export async function directVerifyOutcome(
   });
 }
 
+export type { DirectRun, DirectVerifyCtx } from "./lean-direct-verify-types.ts";
 export { directVerifyDeps } from "./direct-verify-deps.ts";

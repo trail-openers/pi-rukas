@@ -32,6 +32,11 @@ await withEnv({ PI_ENSEMBLE_HANDOFF_TIMEOUT_MS: "480000" }, () => {
     directBaseLegsSkipped(adoptionAt31.deadlineLeft(), 0),
     "a zero-reserve adoption gate cannot spend the review's room on a base leg",
   );
+  const adoptionAt60 = gateClock(60 * minute, () => 0, 0);
+  assert(
+    !directBaseLegsSkipped(adoptionAt60.deadlineLeft(), 0),
+    "a zero-reserve adoption gate with room runs its base comparison",
+  );
   assert(
     !directBaseLegsSkipped(gateClock(undefined, () => 0, 0).deadlineLeft(), 0),
     "no deadline means no deadline-driven base refusal",
