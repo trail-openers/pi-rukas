@@ -370,6 +370,72 @@ async function inspectWith(
   );
 }
 
+// ── A body file follows the directory its own command uses.
+{
+  const x = path.join(dir, "x");
+  mkdirSync(x, { recursive: true });
+  const body = path.join(x, "b.md");
+  writeFileSync(body, "from pushd\n");
+  const pushed = scanPublishSurfaces(
+    "pushd x && gh pr create --body-file b.md",
+    dir,
+    dir,
+  );
+  assert(
+    pushed.texts.some((t) => t.text === "from pushd\n"),
+    "AC1: pushd moves the body-file read into x",
+  );
+
+  const z = path.join(dir, "z");
+  mkdirSync(z, { recursive: true });
+  mkdirSync(path.join(x, "z"), { recursive: true });
+  writeFileSync(path.join(x, "z", "b.md"), "clean decoy\n");
+  writeFileSync(path.join(z, "b.md"), `host = ${TERM}\n`);
+  for (const command of [
+    "pushd x; popd; cd z && gh pr create --body-file b.md",
+    "pushd x; popd; git -C z commit -F b.md",
+  ]) {
+    assert(
+      scanPublishSurfaces(command, dir, dir).texts.some((t) => t.text === `host = ${TERM}\n`),
+      `popd restores the start directory: ${command}`,
+    );
+  }
+  writeFileSync(path.join(x, "README.md"), `host = ${TERM}\n`);
+  assert(
+    scanPublishSurfaces("pushd -- x && gh pr create --body-file README.md", dir, dir).texts.some(
+      (t) => t.text === `host = ${TERM}\n`,
+    ),
+    "pushd -- still moves the body-file read",
+  );
+
+  for (const refusedGlobal of ["--git-dir=.git", "--work-tree=."]) {
+    writeFileSync(body, "from git -C\n");
+    const committed = scanPublishSurfaces(
+      `git -C x ${refusedGlobal} commit -F b.md`,
+      dir,
+      dir,
+    );
+    assert(
+      committed.texts.some((t) => t.text === "from git -C\n"),
+      `AC2: a commit follows -C even beside ${refusedGlobal}`,
+    );
+  }
+
+  const pushDirs = segmentCwds(dir, `git -C x --git-dir=.git ${PUSH} origin main`);
+  assert(
+    pushDirs[0] !== x && (pushDirs[0] ?? "").includes("--git-dir"),
+    "AC3: a push beside --git-dir is still refused rather than resolved through -C",
+  );
+  assert(
+    pushGitCwd(dir, `git -C x ${PUSH} origin main`) === x,
+    "AC3: an ordinary push still uses its own -C directory",
+  );
+  assert(
+    pushGitCwd(dir, `pushd x && git ${PUSH} origin main`) === dir,
+    "AC3: following pushd for a body file does not move the push scan",
+  );
+}
+
 // The documented child scratch location is both readable by the publish guard
 // and deletable by the child's own delete fence when TMPDIR is the child root.
 {
