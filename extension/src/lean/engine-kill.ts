@@ -61,6 +61,9 @@ export async function settleHandler(
   graceMs: number = KILL_ESCALATION_GRACE_MS,
 ): Promise<Outcome | "cut"> {
   const call = handler(ctx);
+  // A cut can outlive the handler. Observe a late rejection so it cannot become an unhandled
+  // rejection after the engine has already stamped the terminal record.
+  void call.catch(() => undefined);
   if (state !== undefined && REPORT_STATES.includes(state)) return await call;
   if (signal === undefined) return await call;
   let timer: ReturnType<typeof setTimeout> | undefined;

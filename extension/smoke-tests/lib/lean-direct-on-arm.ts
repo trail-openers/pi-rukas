@@ -112,6 +112,10 @@ export async function runDirectCase(opts: {
   buildAttempts?: number;
   /** The run's clock; frozen at `ON_NOW` unless a case needs time to pass (a deadline row). */
   now?: () => number;
+  /** Abort the run while a direct child is in flight. */
+  signal?: AbortSignal;
+  /** Injectable kill grace for the cut-settlement case. */
+  stepKillGraceMs?: number;
   /** Extra scripted verdicts, by state, overriding the defaults below. */
   scripted?: Partial<Record<Step["state"], Outcome>>;
   /** The project's verify config as the TELEMETRY gate sees it, committed at the base before the
@@ -145,6 +149,8 @@ export async function runDirectCase(opts: {
    * fixture cannot answer would refuse the base run before the ask was ever submitted.
    */
   setupHook?: string;
+  /** Replace the fake child with a case-specific dispatch seam. */
+  dispatch?: DirectStepDeps["dispatch"];
   /** The ticket reviewers of the direct step; absent, the step buys none. */
   ticketReview?: DirectStepDeps["review"];
   /** Drive `review` through this handler instead of the scripted verdict (a real review step). */
@@ -314,7 +320,7 @@ export async function runDirectCase(opts: {
         // The fold commits through the step's executor; a child of this process needs the
         // harness's git identity in its env or `git commit` refuses for want of a committer.
         exec: gitExec,
-        dispatch,
+        dispatch: (opts.dispatch ?? dispatch) as DirectStepDeps["dispatch"],
         // The config is read ONCE, at the run's base commit, through the production reader —
         // the same file the gate's own `loadConfig` reads below, so the fold's rule, the child's
         // brief and the gate cannot disagree about what this project's tests are.
@@ -428,6 +434,8 @@ export async function runDirectCase(opts: {
         ...(opts.directFirst === undefined ? {} : { directFirst: opts.directFirst }),
       },
       now: opts.now ?? (() => ON_NOW),
+      ...(opts.signal === undefined ? {} : { signal: opts.signal }),
+      ...(opts.stepKillGraceMs === undefined ? {} : { stepKillGraceMs: opts.stepKillGraceMs }),
     }),
   );
   const stateFile = JSON.parse(readFileSync(statePath, "utf8")) as Record<string, unknown>;

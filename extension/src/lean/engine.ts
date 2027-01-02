@@ -16,7 +16,7 @@ import { startedCaller } from "../lean-caller-verify-args.ts";
 import { reportErroredReview } from "../lean-errored-review-report.ts";
 import { handlerErrorReason } from "../lean-handler-error-reason.ts";
 import { runWithSessionRepoRoot } from "../session-repo-root.ts";
-import { trace } from "../trace.ts";
+import { trace, traceWarn } from "../trace.ts";
 import {
   type CycleBudgetMs,
   cycleDeadlineVerdict,
@@ -27,11 +27,14 @@ import { deadlineStopsSteps, leanDeadline } from "./deadline.ts";
 import { apply, buildRun, installEndRun, newRunSeedProblem } from "./engine-apply.ts";
 import { engineFacts } from "./engine-facts.ts";
 import { killCause, settleHandler } from "./engine-kill.ts";
+import { applyReadyFacts, withOutcome } from "./engine-outcome.ts";
+import { mergeProgress } from "./engine-progress.ts";
 import { type HandbackHandler, stopAtBoundary } from "./engine-report.ts";
 import { errorOutcome } from "./error-outcome.ts";
 import { refuseLegacyWorkState } from "./legacy-work-state.ts";
 import { acquireLock } from "./lock.ts";
 import { exitCodeFor, hasTransition } from "./machine.ts";
+import { currentRunOwner, invalidateStepProgress, refreshRunRecord } from "./progress-record.ts";
 import { verifiedPosition } from "./resume.ts";
 import type { SeedFields } from "./run-opts.ts";
 import { progressProblem } from "./state-outcome.ts";
@@ -73,6 +76,8 @@ export interface HandlerCtx {
    * field `OWNER_OF_FIELD` does not give this state. Absent outside the engine.
    */
   noteProgress?: (fields: Partial<Outcome>) => void;
+  /** Stop work owned by a handler when the engine cuts its wait. */
+  closeProgress?: () => Promise<void> | void;
 }
 
 export type LeanHandler = (ctx: HandlerCtx) => Promise<Outcome>;
@@ -172,7 +177,12 @@ function reportWriters(drive: Drive, opts: RunLeanOpts, now: () => number): Repo
 
 /** Stamp the terminal result and persist — the only place `result` is written. */
 function endRun(drive: Drive, run: LeanRun, state: LeanState, reason: string): LeanRun {
-  const done: LeanRun = { ...run, state, result: { code: exitCodeFor(state), reason } };
+  const done = refreshRunRecord({
+    ...run,
+    state,
+    owner: undefined,
+    result: { code: exitCodeFor(state), reason },
+  });
   drive.save(done);
   return done;
 }
@@ -184,32 +194,6 @@ installEndRun(endRun);
 function ended(drive: Drive, run: LeanRun, state: LeanState, reason: string): RunLeanResult {
   const done = endRun(drive, run, state, reason);
   return { run: done, code: done.result?.code ?? exitCodeFor(state), state };
-}
-
-/** Attach an outcome to one step, leaving the others alone. */
-function withOutcome(run: LeanRun, key: string, outcome: Outcome, endedAt: number): LeanRun {
-  return {
-    ...run,
-    steps: run.steps.map((s) =>
-      s.key === key ? { key, state: s.state, startedAt: s.startedAt, endedAt, outcome } : s,
-    ),
-  };
-}
-
-/**
- * Copy `ready`'s two run-level fields off its verdict onto the run — field by
- * field, and only from `ready`, because each is owned by that step's verdict
- * (`OWNER_OF_FIELD`) and a step that cannot own a field on the record cannot put
- * it there either. The config is NOT one of them: every step reads it through the
- * loader at the run's base, so a snapshot on the record would be a second answer
- * to one question, and one a hand edit could change.
- */
-function applyReadyFacts(run: LeanRun, outcome: Outcome): LeanRun {
-  return {
-    ...run,
-    ...(outcome.baseSha === undefined || run.baseSha !== "" ? {} : { baseSha: outcome.baseSha }),
-    ...(outcome.derivedSpec === undefined ? {} : { derivedSpec: outcome.derivedSpec }),
-  };
 }
 
 /**
@@ -236,39 +220,43 @@ async function settle(
   const handler = opts.handlers[state] as LeanHandler;
   let outcome: Outcome;
   let current = run;
+  let accepting = true;
   const noteProgress = (fields: Partial<Outcome>): void => {
+    if (!accepting) return;
     const problem = progressProblem(fields, state);
     if (problem !== undefined) throw new LeanStateError(`${key}: ${problem}`);
-    current = {
-      ...current,
-      steps: current.steps.map((s) =>
-        s.key === key ? { ...s, progress: { ...s.progress, ...fields } } : s,
-      ),
-    };
+    current = mergeProgress(current, key, fields);
     drive.save(current);
+  };
+  const handlerCtx: HandlerCtx = {
+    repoRoot: opts.repoRoot,
+    issue: opts.issue,
+    // The handler sees the caller's copy: what a handler reads is "the log before this visit".
+    run,
+    steps: run.steps,
+    stepKey: key,
+    now,
+    signal: opts.signal,
+    noteProgress,
   };
   try {
     const settled = await settleHandler(
       state,
       handler,
-      {
-        repoRoot: opts.repoRoot,
-        issue: opts.issue,
-        // The handler sees the caller's copy: what a handler reads is "the log before this visit".
-        run,
-        steps: run.steps,
-        stepKey: key,
-        now,
-        signal: opts.signal,
-        noteProgress,
-      },
+      handlerCtx,
       opts.signal,
       opts.stepKillGraceMs,
     );
     if (settled === "cut") {
-      // The step never answered. Save the log as it stands — the open entry is what makes a
-      // resume re-run this one step and nothing else — and stop the run the way the boundary
-      // would have, so a kill cannot leave a run registered as running behind a wedged child.
+      // The step never answered. Stop its children before the terminal record and lock are released;
+      // late callbacks from an abandoned handler must not write over that record.
+      accepting = false;
+      try {
+        await handlerCtx.closeProgress?.();
+      } catch (err) {
+        traceWarn(`lean cut cleanup: ${String(err)}`);
+      }
+      current = invalidateStepProgress(current, key, now());
       drive.save(current);
       return await stopAtBoundary({
         end: (r, reason) => endRun(drive, r, "handed-back", reason),
@@ -282,8 +270,10 @@ async function settle(
     }
     outcome = settled;
   } catch (err) {
+    accepting = false;
     outcome = errorOutcome(state, err);
   }
+  accepting = false;
   // What the step saved before it decided rides its outcome on every arm, a throw included.
   const progress = current.steps.find((s) => s.key === key)?.progress;
   const logged = withOutcome(current, key, { ...progress, ...outcome }, now());
@@ -385,6 +375,10 @@ async function runLeanInner(opts: RunLeanOpts): Promise<RunLeanResult> {
         // Otherwise a record could assert its own merge by writing the step that says so.
         return ended(drive, run, "handed-back", landRefusal(run));
     }
+    if (run.result === undefined) {
+      run = { ...run, owner: currentRunOwner() };
+      drive.save(run);
+    }
     return await driveLoop(drive, opts, run, now, maxSteps);
   } finally {
     release();
@@ -480,7 +474,19 @@ async function startStep(
   const key = stepKey(opts.issue, state, nextAttempt(run, state));
   // Write-ahead BEFORE the handler runs: a process that dies here leaves a step with no outcome,
   // which is the "re-run this one" signal.
-  const started = { ...run, steps: [...run.steps, { key, state, startedAt: now() }] };
+  const at = now();
+  const started = {
+    ...run,
+    steps: [
+      ...run.steps,
+      {
+        key,
+        state,
+        startedAt: at,
+        ...(state === "direct" ? { progress: { noChildSince: at } } : {}),
+      },
+    ],
+  };
   drive.save(started);
   // A line at each boundary: a step can sit inside one model call for twenty minutes. Stderr,
   // because stdout is the JSON stream in `-p` mode.
