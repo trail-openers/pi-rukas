@@ -66,6 +66,8 @@ export interface LensReviewSummary {
   lenses: LensRunResult[];
   /** Reviewer ref-mutation attempts, kept separate from the review verdict. */
   gateIntegrityEvents?: DispatchResult["gateIntegrityEvents"];
+  /** Reviews whose own commands reported temp-space or memory exhaustion. */
+  resourceExhaustedReviews?: number;
   /** #543 — a dispatch-cap kill (loop / token-budget) hit one of the lens
    * children; the driver emits the fixed-literal cap-hit from this. */
   capKill?: DispatchResult["killCause"];

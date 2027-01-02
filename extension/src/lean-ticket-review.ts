@@ -14,6 +14,7 @@ import { criteriaBlock } from "./lean/spec-blocks.ts";
 import type { PiSpec } from "./lean/spec.ts";
 import type { DispatchUsageRow } from "./lean/step-budget.ts";
 import { NO_HOOKS } from "./lean/submodule-reads.ts";
+import { resourceExhaustionSentence } from "./reviewer-resource-failures.ts";
 import { redactSecrets } from "./secret-patterns.ts";
 import { flattenAndClip } from "./text-flatten.ts";
 
@@ -90,6 +91,9 @@ export async function reviewDelivered(
   o: TicketReviewDeliveredOptions,
 ): Promise<{ record: TicketReviewRecord; rows: DispatchUsageRow[] }> {
   const rows: DispatchUsageRow[] = [];
+  let resourceExhaustedReviews = 0;
+  const withResource = (record: TicketReviewRecord): TicketReviewRecord =>
+    resourceExhaustedReviews > 0 ? { ...record, resourceExhaustedReviews } : record;
   const round = async (
     at: string,
     n: 1 | 2,
@@ -109,11 +113,16 @@ export async function reviewDelivered(
         ...(o.signal === undefined ? {} : { signal: o.signal }),
       });
       rows.push(...(result.rows ?? []));
+      const count =
+        result.resourceExhaustedReviews ??
+        (result.rows ?? []).reduce((total, row) => total + (row.resourceExhaustedReviews ?? 0), 0);
+      resourceExhaustedReviews += count;
       const why = whyOf(result.why);
       return {
         complete: result.complete === true,
         findings: findingsOf(result.findings),
         ...(why === undefined ? {} : { why }),
+        ...(count > 0 ? { resourceExhaustedReviews: count } : {}),
       };
     } catch (err) {
       return {
@@ -129,23 +138,23 @@ export async function reviewDelivered(
   const firstFindings = first.findings ?? [];
   if (firstFindings.length === 0) {
     return {
-      record: {
+      record: withResource({
         rounds: 1,
         complete: first.complete,
         left: [],
         ...(first.why === undefined ? {} : { why: first.why }),
-      },
+      }),
       rows,
     };
   }
   if (o.room() <= 0) {
     return {
-      record: {
+      record: withResource({
         rounds: 1,
         complete: first.complete,
         left: recordFindings(firstFindings),
         why: whyOf("no time left before the deadline for a fix round", first.why),
-      },
+      }),
       rows,
     };
   }
@@ -164,23 +173,23 @@ export async function reviewDelivered(
     fixed = await o.fix(prompt);
   } catch (err) {
     return {
-      record: {
+      record: withResource({
         rounds: 1,
         complete: first.complete,
         left: recordFindings(firstFindings),
         why: whyOf(`the fix round could not run: ${(err as Error).message}`, first.why),
-      },
+      }),
       rows,
     };
   }
   if (fixed.head === firstHead) {
     return {
-      record: {
+      record: withResource({
         rounds: 1,
         complete: first.complete,
         left: recordFindings(firstFindings),
         why: whyOf("the fix round left no new commit", first.why),
-      },
+      }),
       rows,
     };
   }
@@ -190,12 +199,12 @@ export async function reviewDelivered(
     ? (second.findings ?? [])
     : [...firstFindings, ...(second.findings ?? [])];
   return {
-    record: {
+    record: withResource({
       rounds: 2,
       complete: second.complete,
       left: recordFindings([...new Set(left)]),
       ...(second.why === undefined ? {} : { why: second.why }),
-    },
+    }),
     rows,
   };
 }
@@ -288,9 +297,14 @@ export function ticketReviewDisclosure(record: TicketReviewRecord, limit = 3): s
   const dropped = record.left.length - rows.length;
   const list = rows.join("; ");
   const more = dropped > 0 ? ` / +${String(dropped)} more` : "";
+  const resource =
+    record.resourceExhaustedReviews === undefined || record.resourceExhaustedReviews === 0
+      ? undefined
+      : `reviewer resource exhaustion: ${resourceExhaustionSentence(record.resourceExhaustedReviews)}`;
   return [
     list === "" ? undefined : `ticket review left: ${inert(list)}${more}`,
     record.why === undefined ? undefined : `ticket review: ${inert(record.why)}`,
+    resource,
   ]
     .filter((part): part is string => part !== undefined)
     .join("; ");

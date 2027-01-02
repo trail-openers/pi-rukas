@@ -253,6 +253,8 @@ export interface TicketReviewRecord {
   complete: boolean;
   left: string[];
   why?: string;
+  /** Reviews whose commands failed for lack of temp space or memory. */
+  resourceExhaustedReviews?: number;
 }
 
 export const TICKET_REVIEW_LEFT_MAX = 20;
@@ -279,6 +281,13 @@ export function ticketReviewProblem(value: unknown): string | undefined {
     if (Array.from(v.why).length > TICKET_REVIEW_ROW_MAX || /\p{Cc}/u.test(v.why))
       return "outcome ticketReview.why must be one bounded line";
   }
+  if (
+    v.resourceExhaustedReviews !== undefined &&
+    (typeof v.resourceExhaustedReviews !== "number" ||
+      !Number.isSafeInteger(v.resourceExhaustedReviews) ||
+      v.resourceExhaustedReviews < 0)
+  )
+    return "outcome ticketReview.resourceExhaustedReviews must be a non-negative integer";
   return undefined;
 }
 
@@ -291,6 +300,9 @@ export function buildTicketReview(value: unknown): TicketReviewRecord | undefine
     complete: v.complete as boolean,
     left: [...(v.left as string[])],
     ...(typeof v.why === "string" ? { why: v.why } : {}),
+    ...(typeof v.resourceExhaustedReviews === "number"
+      ? { resourceExhaustedReviews: v.resourceExhaustedReviews }
+      : {}),
   };
 }
 

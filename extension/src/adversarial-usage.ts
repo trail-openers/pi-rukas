@@ -17,11 +17,13 @@
 
 import type { ReaskRoundFailure } from "./adversarial-verdict-reask-child.ts";
 import { mergeGateIntegrityEvents, withGateIntegrityEvents } from "./gate-integrity.ts";
+import { hasResourceExhaustion, mergeResourceExhaustion } from "./reviewer-resource-failures.ts";
 import type {
   AdversarialVerdict,
   DispatchResult,
   DispatchUsage,
   GateIntegrityEvent,
+  ResourceExhaustion,
 } from "./types.ts";
 import { addCount, andFromProvider } from "./usage-fold.ts";
 
@@ -58,6 +60,10 @@ export interface UsageTally {
    * reviewer's round and its result must keep naming the reviewer's session and model.
    */
   accumulateUsageOnly: (r: DispatchResult) => void;
+  /** Fold a reviewer attempt without counting it as another review. */
+  accumulateReviewAttempt: (r: DispatchResult) => void;
+  /** Count one reviewer round, including evidence from any of its retry attempts. */
+  noteReview: (r: DispatchResult, round: number) => void;
 }
 
 export function createUsageTally(): UsageTally {
@@ -65,12 +71,36 @@ export function createUsageTally(): UsageTally {
   let lastTranscript: string | undefined;
   let lastModel: string | undefined;
   const integrity: GateIntegrityEvent[] = [];
+  let resourceExhaustion: ResourceExhaustion | undefined;
+  let resourceExhaustedReviews = 0;
+  const reviewedRounds = new Set<number>();
+  const accumulateReviewMetadata = (r: DispatchResult): void => {
+    if (r.transcriptPath) lastTranscript = r.transcriptPath;
+    if (r.model && !lastModel) lastModel = r.model;
+  };
+  const accumulateResource = (r: DispatchResult, countReview: boolean): void => {
+    if (r.role !== "adversarial-developer") return;
+    resourceExhaustion = mergeResourceExhaustion(resourceExhaustion, r.resourceExhaustion);
+    if (countReview)
+      resourceExhaustedReviews +=
+        r.resourceExhaustedReviews ?? (hasResourceExhaustion(r.resourceExhaustion) ? 1 : 0);
+  };
   return {
     usage,
     get gateIntegrityEvents() {
       return integrity;
     },
-    decorate: (r: DispatchResult) => withGateIntegrityEvents(r, integrity),
+    decorate: (r: DispatchResult) => {
+      const decorated = withGateIntegrityEvents(r, integrity);
+      if (r.role !== "adversarial-loop") return decorated;
+      const evidence = mergeResourceExhaustion(decorated.resourceExhaustion, resourceExhaustion);
+      if (evidence === undefined && resourceExhaustedReviews === 0) return decorated;
+      return {
+        ...decorated,
+        ...(evidence === undefined ? {} : { resourceExhaustion: evidence }),
+        ...(resourceExhaustedReviews > 0 ? { resourceExhaustedReviews } : {}),
+      };
+    },
     get lastTranscript() {
       return lastTranscript;
     },
@@ -80,12 +110,27 @@ export function createUsageTally(): UsageTally {
     accumulate: (r: DispatchResult) => {
       accumulateUsage(r);
       accumulateIntegrity(r);
-      if (r.transcriptPath) lastTranscript = r.transcriptPath;
-      if (r.model && !lastModel) lastModel = r.model;
+      accumulateResource(r, true);
+      accumulateReviewMetadata(r);
     },
     accumulateUsageOnly: (r: DispatchResult) => {
       accumulateUsage(r);
       accumulateIntegrity(r);
+      accumulateResource(r, false);
+    },
+    accumulateReviewAttempt: (r: DispatchResult) => {
+      accumulateUsage(r);
+      accumulateIntegrity(r);
+      accumulateResource(r, false);
+      accumulateReviewMetadata(r);
+    },
+    noteReview: (r: DispatchResult, round: number) => {
+      if (r.role !== "adversarial-developer") return;
+      resourceExhaustion = mergeResourceExhaustion(resourceExhaustion, r.resourceExhaustion);
+      if (reviewedRounds.has(round)) return;
+      reviewedRounds.add(round);
+      resourceExhaustedReviews +=
+        r.resourceExhaustedReviews ?? (hasResourceExhaustion(r.resourceExhaustion) ? 1 : 0);
     },
   };
 

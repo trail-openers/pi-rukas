@@ -39,6 +39,7 @@ export interface TicketReviewRoundResult {
   findings?: string[];
   why?: string;
   rows?: DispatchUsageRow[];
+  resourceExhaustedReviews?: number;
 }
 
 /** The record cap uses the same code-point unit as flattenAndClip. */
@@ -85,6 +86,7 @@ function lensRow(summary: LensReviewSummary, complete: boolean): DispatchUsageRo
     exitCode: 0,
     usage: summary.usage,
     gateIntegrityEvents: summary.gateIntegrityEvents,
+    resourceExhaustedReviews: summary.resourceExhaustedReviews,
   });
 }
 
@@ -316,11 +318,17 @@ export async function runTicketReviewRound(
       adversarialReviewer(bounded, adversarialScratch).catch(failed),
       lensReviewer(bounded, lensScratch).catch(failed),
     ]);
+    const rows = [...(adversarial.rows ?? []), ...(lens.rows ?? [])];
+    const resourceExhaustedReviews = rows.reduce(
+      (total, row) => total + (row.resourceExhaustedReviews ?? 0),
+      0,
+    );
     return {
       complete: adversarial.complete && lens.complete,
       findings: [...(adversarial.findings ?? []), ...(lens.findings ?? [])],
       why: whyOf(adversarial.why, lens.why),
-      rows: [...(adversarial.rows ?? []), ...(lens.rows ?? [])],
+      rows,
+      ...(resourceExhaustedReviews > 0 ? { resourceExhaustedReviews } : {}),
     };
   } finally {
     closeScratch(adversarialScratch);

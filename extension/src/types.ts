@@ -98,6 +98,12 @@ export interface GateIntegrityEvent {
   at: number;
 }
 
+/** A reviewer command failed because the host ran out of temp space or memory. */
+export interface ResourceExhaustion {
+  temp: boolean;
+  memory: boolean;
+}
+
 export interface DispatchResult {
   role: string;
   ok: boolean;
@@ -448,6 +454,10 @@ export interface DispatchResult {
    * evidence about the gate, not a review verdict or an infra-failure cause.
    */
   gateIntegrityEvents?: GateIntegrityEvent[];
+  /** Failed bash commands that reported temp-space or memory exhaustion. */
+  resourceExhaustion?: ResourceExhaustion;
+  /** Number of reviewer children/rounds carrying such a failure, when aggregated. */
+  resourceExhaustedReviews?: number;
 }
 
 /**

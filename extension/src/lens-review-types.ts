@@ -1,5 +1,5 @@
 import type { Severity } from "./lens-review-format.ts";
-import type { DispatchResult, DispatchUsage } from "./types.ts";
+import type { DispatchResult, DispatchUsage, ResourceExhaustion } from "./types.ts";
 
 /**
  * lens-review-types — the shared per-lens result shape (#1000: moved out of
@@ -144,6 +144,8 @@ export interface LensRunResult {
   boundedPartial?: DispatchResult["boundedPartial"];
   /** Set when the child failed to spawn or returned non-zero. */
   parseError?: string;
+  /** A bash command in this review reported temp-space or memory exhaustion. */
+  resourceExhaustion?: ResourceExhaustion;
   /** Number of spawn attempts made for this lens (1 = no retries; up to
    * MAX_LENS_ATTEMPTS on transient failures). #3. */
   attempts: number;

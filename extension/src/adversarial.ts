@@ -317,8 +317,15 @@ export async function runAdversarialLoop(
       }),
       params.workCwd,
       // #1978 — the ladder decides with the SAME classifier the loop reports with.
-      { runPhase, accumulate: tally.accumulate, signal, classify: classifyReviewer },
+      {
+        runPhase,
+        accumulate: tally.accumulate,
+        accumulateReviewAttempt: tally.accumulateReviewAttempt,
+        signal,
+        classify: classifyReviewer,
+      },
     );
+    tally.noteReview(adv, round);
     // #1978 — recorded BEFORE the classifier's early return: a killed child leaves
     // the loop there, so a projection after it could never fire.
     if (params.reportOnly) reviewerKillCause = adv.killCause;

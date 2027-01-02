@@ -31,6 +31,7 @@ import { readLensSkillBody } from "./lens-skill-inline.ts";
 import { lensTurnCeilingForDiff } from "./lens-turn-ceiling.ts";
 import type { PiJsonEvent } from "./pi-event-shapes.ts";
 import { reporterPathFromArgs, statReporterPath } from "./reporter-preflight.ts";
+import { mergeResourceExhaustion } from "./reviewer-resource-failures.ts";
 import type { SlowWatchInput } from "./slow-notice.ts";
 import { feedSlowProgress, watchSlowDispatch } from "./slow-notice.ts";
 import { lensChildBoundMs } from "./spawn-child-bound.ts";
@@ -235,6 +236,7 @@ export async function runLensChild(opts: {
   // throw used to skip all three of them.
   let attempts = 0;
   let result: DispatchResult | undefined;
+  let resourceExhaustion: import("./types.ts").ResourceExhaustion | undefined;
   let lastError: string | undefined;
   // #952 — the lens child's stdin, set by onStdin, read by the onSteer
   // closure. The closure captures the variable directly rather than looking
@@ -312,6 +314,8 @@ export async function runLensChild(opts: {
           },
         );
         result = accumulateLensIntegrity(result, opts);
+        resourceExhaustion = mergeResourceExhaustion(resourceExhaustion, result.resourceExhaustion);
+        if (resourceExhaustion !== undefined) result.resourceExhaustion = resourceExhaustion;
         if (result.ok && result.killCause !== "refusal-loop") {
           lastError = undefined;
           break; // success

@@ -26,6 +26,7 @@ import { memorySummaryFields } from "./lens-review-finish.ts";
 import { type LensReviewSummary, type Verdict, bySeverityCounts } from "./lens-review-format.ts";
 import type { Finding, LensRunResult } from "./lens-review-types.ts";
 import { aggregateLensUsage } from "./lens-review-usage.ts";
+import { resourceExhaustedReviewCount } from "./reviewer-resource-failures.ts";
 
 /**
  * The summary for a normal round.
@@ -39,6 +40,7 @@ export function normalExitSummary(opts: {
   forcedFull?: ForcedFullReason;
 }): LensReviewSummary {
   const { verdict, reported, lensResults, found, delta } = opts;
+  const resourceExhaustedReviews = resourceExhaustedReviewCount(lensResults);
   return {
     verdict,
     totalFindings: reported.length,
@@ -52,6 +54,7 @@ export function normalExitSummary(opts: {
     // budget) is surfaced on the summary so the driver emits the fixed-literal
     // cap-hit (F4g) instead of a silent 1-of-6 loss.
     ...capKillSummary(lensResults),
+    ...(resourceExhaustedReviews > 0 ? { resourceExhaustedReviews } : {}),
     ...(delta ? { deltaReview: deltaReviewOf(delta) } : {}),
     ...forcedFullFieldOf(opts.forcedFull),
   };

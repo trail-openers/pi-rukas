@@ -45,6 +45,7 @@ import {
   REPORT_WORKSTREAM_TOOL,
   recordedWorkstreamDetails,
 } from "./plan-workstream-schema.ts";
+import { resourceExhaustionFromMessages } from "./reviewer-resource-failures.ts";
 import { trace, traceWarn } from "./trace.ts";
 import type { DispatchResult } from "./types.ts";
 
@@ -337,11 +338,13 @@ export function collapseEvents(
   // that distinguishes this case from actual "no output".
   const resolvedText = thinkingOnly ? NO_TEXT_PLACEHOLDER : text || stderr || "(no output)";
 
+  const resourceExhaustion = resourceExhaustionFromMessages(messages);
   return {
     role,
     ok: exitCode === 0 && !errorStop,
     text: resolvedText,
     toolUses,
+    ...(resourceExhaustion === undefined ? {} : { resourceExhaustion }),
     ...(toolResults.length > 0 ? { toolResults } : {}),
     ms,
     exitCode,

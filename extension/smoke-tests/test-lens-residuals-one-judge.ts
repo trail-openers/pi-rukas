@@ -122,7 +122,10 @@ await withEnv({ PI_ENSEMBLE_PUBLIC_DENYLIST: denylistPath }, async () => {
   const branch = "feature/issue-1-x";
   const stub = stubFor(branch, repoDir);
   const note = await postLensResidualDisclosure({
-    summary: summary("ISSUES_FOUND", [{ ...FINDING, title: `reads ${hostPath}` }]),
+    summary: {
+      ...summary("ISSUES_FOUND", [{ ...FINDING, title: `reads ${hostPath}` }]),
+      resourceExhaustedReviews: 2,
+    },
     branch,
     cwd: repoDir,
     execFn: stub.execFn,
@@ -134,6 +137,12 @@ await withEnv({ PI_ENSEMBLE_PUBLIC_DENYLIST: denylistPath }, async () => {
   assert(
     posted.includes("<!-- pi-rukas:lens-residuals"),
     "the disclosure marker is on the posted body",
+  );
+  assert(
+    posted.includes(
+      "2 reviews had a command fail because of insufficient temp-directory space or memory",
+    ),
+    "the PR comment discloses reviewer resource exhaustion",
   );
   assert(
     !posted.includes(hostPath) && posted.includes("<repo>/"),

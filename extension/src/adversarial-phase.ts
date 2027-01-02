@@ -16,6 +16,7 @@ import { setOrchestratorActiveChild } from "./async-jobs.ts";
 import * as dispatchDeck from "./dispatch-deck.ts";
 import { type SteerSource, steerChild } from "./dispatch-steer.ts";
 import { type DirectProgressObserver, spawnWithDirectProgress } from "./lean/direct-progress.ts";
+import { withHostReviewerSlot } from "./lens-model-slots.ts";
 import type { PiJsonEvent } from "./pi-event-shapes.ts";
 import type { RunningState } from "./progress.ts";
 import { adversarialChildBoundMs, isReviewerRole } from "./review-bounds.ts";
@@ -168,89 +169,91 @@ export function makeRunPhase(opts: RunPhaseOpts): RunPhase {
           killCause: "child-bound",
         };
       }
-      return await spawnWithDirectProgress(
-        { observer: opts.progress, identity: { role, tag, runId } },
-        { role, prompt, cwd },
-        {
-          signal: kill.signal,
-          sessionRepoRoot: opts.sessionRepoRoot,
-          processGroup,
-          workCycleTrust,
-          runId,
-          tag,
-          ...(reviewer
-            ? {
-                // #1978 — a budget may only TIGHTEN the wall clock, never lengthen
-                // it: the operator's knob stays the single source of the default.
-                childBoundMs: tighterBound(budgetChildBoundMs, adversarialChildBoundMs()),
-                // #2660 — the grace beside the bound; see `adversarial-reviewer-grace.ts` for
-                // why a bound the deadline clamped may not arrive without it. In ms, so
-                // `childBoundSchedule` still clamps `bound + grace` against the cycle clock once.
-                ...reviewerBoundGrace(budgetChildBoundGraceMs),
-                // #2644 — the step's hung-request window, on the reviewer's own spawn. The abort is
-                // already joined above (`budgetSignal` → this child's `kill`); these are the two facts
-                // the stream pump reads to decide whether to fire it. A child whose model request never
-                // answers emits no turns, so turns/tokens never breach it — the exact shape #2644 lost
-                // cells to.
-                ...(budgetStallWindowMinutes === undefined
-                  ? {}
-                  : {
-                      stall: {
-                        windowMinutes: budgetStallWindowMinutes,
-                        // The spawn replaces this with its own stamp and in-flight set
-                        // (`stallLever` in `spawn-inactivity-poll.ts`); the pump never reads this one.
-                        silence: () => ({ sinceMs: 0, toolInFlight: false }),
-                      },
-                    }),
-                // #1827 round 4 — OPT IN to the post-verdict stop: only this
-                // dispatch speaks the `VERDICT_STATUSES` protocol (the plan gap
-                // gate spawns the same role with `READY / NEEDS_ITERATION`). Set
-                // beside the skill path so the bound and the protocol it reads
-                // cannot drift apart from the caller.
-                verdictStop: true,
-                // The bound's wrap-up steer and the re-read cap's steer both
-                // reach this child through the driver's steer seam (dispatch.ts
-                // pairs the two for exactly this reason).
-                onSteer: (message: string, source: SteerSource) => {
-                  // The delivery answer is what lets a steer that could not land
-                  // be retried rather than counted as said (#1991).
-                  return steerChild(orchestratorJobId, message, source).delivered;
-                },
-                onBoundArmed: () => {
-                  boundArmed = true;
-                },
-                // #1827 — the path to the reviewer's OWN skill, so the re-read
-                // cap counts reads of that SKILL.md and no other skill file.
-                // Derived here (not passed in) so the cap and the path it counts
-                // cannot drift apart, and so the loop's call site is unchanged.
-                reviewSkillPath: adversarialSkillPath(),
-              }
-            : {}),
-          onProgress: (state) => {
-            dispatchDeck.updateEntry(deckKey, state);
-            feedSlowProgress(deckKey, state);
-            // #1978 — COMPOSED, not substituted: the deck row and the slow-run
-            // watch read this same feed, so replacing it with the budget's hook
-            // would silently lose both while arming the turns/tokens lever.
-            onBudgetProgress?.(state);
+      const dispatch = () =>
+        spawnWithDirectProgress(
+          { observer: opts.progress, identity: { role, tag, runId } },
+          { role, prompt, cwd },
+          {
+            signal: kill.signal,
+            sessionRepoRoot: opts.sessionRepoRoot,
+            processGroup,
+            workCycleTrust,
+            runId,
+            tag,
+            ...(reviewer
+              ? {
+                  // #1978 — a budget may only TIGHTEN the wall clock, never lengthen
+                  // it: the operator's knob stays the single source of the default.
+                  childBoundMs: tighterBound(budgetChildBoundMs, adversarialChildBoundMs()),
+                  // #2660 — the grace beside the bound; see `adversarial-reviewer-grace.ts` for
+                  // why a bound the deadline clamped may not arrive without it. In ms, so
+                  // `childBoundSchedule` still clamps `bound + grace` against the cycle clock once.
+                  ...reviewerBoundGrace(budgetChildBoundGraceMs),
+                  // #2644 — the step's hung-request window, on the reviewer's own spawn. The abort is
+                  // already joined above (`budgetSignal` → this child's `kill`); these are the two facts
+                  // the stream pump reads to decide whether to fire it. A child whose model request never
+                  // answers emits no turns, so turns/tokens never breach it — the exact shape #2644 lost
+                  // cells to.
+                  ...(budgetStallWindowMinutes === undefined
+                    ? {}
+                    : {
+                        stall: {
+                          windowMinutes: budgetStallWindowMinutes,
+                          // The spawn replaces this with its own stamp and in-flight set
+                          // (`stallLever` in `spawn-inactivity-poll.ts`); the pump never reads this one.
+                          silence: () => ({ sinceMs: 0, toolInFlight: false }),
+                        },
+                      }),
+                  // #1827 round 4 — OPT IN to the post-verdict stop: only this
+                  // dispatch speaks the `VERDICT_STATUSES` protocol (the plan gap
+                  // gate spawns the same role with `READY / NEEDS_ITERATION`). Set
+                  // beside the skill path so the bound and the protocol it reads
+                  // cannot drift apart from the caller.
+                  verdictStop: true,
+                  // The bound's wrap-up steer and the re-read cap's steer both
+                  // reach this child through the driver's steer seam (dispatch.ts
+                  // pairs the two for exactly this reason).
+                  onSteer: (message: string, source: SteerSource) => {
+                    // The delivery answer is what lets a steer that could not land
+                    // be retried rather than counted as said (#1991).
+                    return steerChild(orchestratorJobId, message, source).delivered;
+                  },
+                  onBoundArmed: () => {
+                    boundArmed = true;
+                  },
+                  // #1827 — the path to the reviewer's OWN skill, so the re-read
+                  // cap counts reads of that SKILL.md and no other skill file.
+                  // Derived here (not passed in) so the cap and the path it counts
+                  // cannot drift apart, and so the loop's call site is unchanged.
+                  reviewSkillPath: adversarialSkillPath(),
+                }
+              : {}),
+            onProgress: (state) => {
+              dispatchDeck.updateEntry(deckKey, state);
+              feedSlowProgress(deckKey, state);
+              // #1978 — COMPOSED, not substituted: the deck row and the slow-run
+              // watch read this same feed, so replacing it with the budget's hook
+              // would silently lose both while arming the turns/tokens lever.
+              onBudgetProgress?.(state);
+            },
+            onRawEvent: stopSlow.onRawEvent ?? slowRaw,
+            onStdin: (stdin, child) => {
+              // Publish this inner spawn as the orchestrator's active child so
+              // PM's peek/steer calls against the orchestrator jobId resolve
+              // to this stdin. Updated on each round; cleared in the finally.
+              setOrchestratorActiveChild(orchestratorJobId, {
+                role,
+                label,
+                deckKey,
+                stdin,
+              });
+              // #799 — also registered under the deck key (steer from the peek id).
+              registerChildHandle(deckKey, stdin, label, role, () => kill.abort(), child);
+              keyedChild = child;
+            },
           },
-          onRawEvent: stopSlow.onRawEvent ?? slowRaw,
-          onStdin: (stdin, child) => {
-            // Publish this inner spawn as the orchestrator's active child so
-            // PM's peek/steer calls against the orchestrator jobId resolve
-            // to this stdin. Updated on each round; cleared in the finally.
-            setOrchestratorActiveChild(orchestratorJobId, {
-              role,
-              label,
-              deckKey,
-              stdin,
-            });
-            // #799 — also registered under the deck key (steer from the peek id).
-            registerChildHandle(deckKey, stdin, label, role, () => kill.abort(), child);
-            keyedChild = child;
-          },
-        },
-      );
+        );
+      return reviewer ? withHostReviewerSlot(dispatch, kill.signal) : dispatch();
     } finally {
       signal.removeEventListener("abort", onLoopAbort);
       budgetSignal?.removeEventListener("abort", onBudgetAbort);

@@ -72,6 +72,10 @@
 
 import type { PiContentBlock, PiJsonEvent, PiMessage } from "./pi-event-shapes.ts";
 import {
+  mergeResourceExhaustion,
+  observeResourceExhaustion,
+} from "./reviewer-resource-failures.ts";
+import {
   TOOL_RESULT_DETAILS_MAX,
   boundedResultText,
   carriedDetails,
@@ -79,7 +83,7 @@ import {
   creditNestedReporterCalls,
 } from "./spawn-collapse-events.ts";
 import { traceWarn } from "./trace.ts";
-import type { DispatchResult } from "./types.ts";
+import type { DispatchResult, ResourceExhaustion } from "./types.ts";
 
 /**
  * The most calls the accumulator keeps for one dispatch, and the most serialised
@@ -185,6 +189,8 @@ export interface DispatchSegments {
   calls: () => DispatchCallSet;
   /** How many `agent_end` events were folded in; 0 means no replay at all. */
   observed: () => number;
+  /** Resource exhaustion seen in any folded segment. */
+  resourceExhaustion?: () => ResourceExhaustion | undefined;
 }
 
 /**
@@ -223,6 +229,11 @@ export function collapseDispatch(
   // The same rule for the truncation bit: the key rides only when a budget really
   // stopped the fold, so an ordinary dispatch's result keeps the exact shape it had.
   if (truncated) result.toolUsesTruncated = true;
+  const resourceExhaustion = mergeResourceExhaustion(
+    result.resourceExhaustion,
+    segments.resourceExhaustion?.(),
+  );
+  if (resourceExhaustion !== undefined) result.resourceExhaustion = resourceExhaustion;
   return result;
 }
 
@@ -251,6 +262,7 @@ export function createDispatchSegments(): DispatchSegments {
   let truncated = false;
   let final: PiJsonEvent | null = null;
   let count = 0;
+  let resourceExhaustion: ResourceExhaustion | undefined;
 
   /** The one place a retention budget is decided: keep what fits, stop at a cap,
    * never evict, and say so once. */
@@ -311,6 +323,7 @@ export function createDispatchSegments(): DispatchSegments {
   return {
     observe(event: PiJsonEvent): void {
       count += 1;
+      resourceExhaustion = observeResourceExhaustion(event, resourceExhaustion);
       // A malformed `agent_end` — a Pi older or newer than the shape this file knows —
       // is an event with nothing in it. Nothing here may throw: the fold is an
       // observer of a live child's stream, not a gate on it.
@@ -360,6 +373,7 @@ export function createDispatchSegments(): DispatchSegments {
     /** How many `agent_end` events were folded in. A dispatch with none has no
      * replay to correct, and the collapse keeps its fallback answer. */
     observed: () => count,
+    resourceExhaustion: () => resourceExhaustion,
     calls: (): DispatchCallSet => {
       // The nested (`codemode`) reporter rows: Pi records them on the parent's
       // `toolResult` message and not as an assistant block, so the fold above cannot

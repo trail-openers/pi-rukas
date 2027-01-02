@@ -59,6 +59,7 @@ import { mergeIdentity } from "./merge-identity.ts";
 import { PublicHygieneError } from "./public-hygiene-config.ts";
 import { driverPublishCheck } from "./public-hygiene-driver.ts";
 import { remoteName } from "./review-ledger.ts";
+import { resourceExhaustionSentence } from "./reviewer-resource-failures.ts";
 import { trace } from "./trace.ts";
 import { netRefProblem, runNetGit } from "./work-driver-net-git.ts";
 
@@ -300,6 +301,12 @@ async function doPost(
     "## Six-pass review — residual findings (round disclosure)",
     "",
     `The lens review verdict is **${summary.verdict}**; nothing listed here has been fixed.`,
+    ...(summary.resourceExhaustedReviews === undefined || summary.resourceExhaustedReviews <= 0
+      ? []
+      : [
+          "",
+          `Resource exhaustion: ${resourceExhaustionSentence(summary.resourceExhaustedReviews)}.`,
+        ]),
     "None is CRITICAL and the adversarial gate passed the diff, so a round-capped",
     "review may carry these forward — but they are recorded here so a merge is never",
     "silent about them. Decide them before merging.",

@@ -6,6 +6,7 @@
 import { classifyDispatchOutcome } from "./adversarial-classify.ts";
 import { abortableSleep } from "./dispatch-retry.ts";
 import { mergeGateIntegrityEvents } from "./gate-integrity.ts";
+import { mergeResourceExhaustion } from "./reviewer-resource-failures.ts";
 import type { DispatchResult } from "./types.ts";
 import { retryLadderKillCause } from "./work-driver-adversarial-fanout-capkill.ts";
 import { jitteredMs } from "./work-driver-failure-taxonomy.ts";
@@ -34,6 +35,10 @@ export type RunPhaseFn = (
 export interface RetryCtx {
   runPhase: RunPhaseFn;
   accumulate: (r: DispatchResult) => void;
+  /** Retry attempts use this when the caller will note the review once at the end. */
+  accumulateUsageOnly?: (r: DispatchResult) => void;
+  /** Reviewer attempts retain transcript/model metadata but are counted once by the caller. */
+  accumulateReviewAttempt?: (r: DispatchResult) => void;
   signal: AbortSignal;
   /** Injected in tests so a provider-stated wait does not really elapse. */
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
@@ -71,8 +76,10 @@ export const runPhaseWithInfraRetry = async (
 ): Promise<DispatchResult> => {
   const phaseStart = Date.now();
   const classify = c.classify ?? classifyDispatchOutcome;
+  const accumulate = c.accumulateReviewAttempt ?? c.accumulateUsageOnly ?? c.accumulate;
   let current = await c.runPhase(role, tag, prompt, cwd);
-  c.accumulate(current);
+  let resourceExhaustion = current.resourceExhaustion;
+  accumulate(current);
   let cls = classify(current);
   if (cls.cause === "success" || c.signal.aborted) return current;
   if (!cls.shouldRetry || cls.maxRetries === 0) return current;
@@ -91,7 +98,9 @@ export const runPhaseWithInfraRetry = async (
       prompt,
       cwd,
     );
-    c.accumulate(retry);
+    resourceExhaustion = mergeResourceExhaustion(resourceExhaustion, retry.resourceExhaustion);
+    if (resourceExhaustion !== undefined) retry.resourceExhaustion = resourceExhaustion;
+    accumulate(retry);
     cls = classify(retry);
     if (cls.cause === "success") return retry;
     if (!cls.shouldRetry) return retry; // cause changed (e.g. severance → self-kill)

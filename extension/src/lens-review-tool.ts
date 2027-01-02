@@ -210,6 +210,9 @@ export function registerLensReviewTool(pi: ExtensionAPI) {
             ...(summary.gateIntegrityEvents === undefined
               ? {}
               : { gateIntegrityEvents: summary.gateIntegrityEvents }),
+            ...(summary.resourceExhaustedReviews === undefined
+              ? {}
+              : { resourceExhaustedReviews: summary.resourceExhaustedReviews }),
           };
         },
       });

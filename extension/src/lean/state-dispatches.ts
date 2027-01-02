@@ -130,6 +130,8 @@ export function dispatchesProblem(value: unknown): string | undefined {
     // comparing against `"length"`. The same silence-is-never-a-pass rule as `role`.
     if (row.stopReason !== undefined && !isLine(row.stopReason, STOP_REASON_MAX))
       return `outcome dispatches[${String(i)}].stopReason must be a short printable single line`;
+    if (row.resourceExhaustedReviews !== undefined && !isCount(row.resourceExhaustedReviews))
+      return `outcome dispatches[${String(i)}].resourceExhaustedReviews must be a non-negative integer`;
     if (!validGateIntegrityEvents(row.gateIntegrityEvents))
       return `outcome dispatches[${String(i)}].gateIntegrityEvents must contain reviewer-ref-mutation records`;
   }
@@ -146,6 +148,8 @@ export function validatedDispatches(value: unknown): DispatchUsageRow[] {
     if (typeof row.role !== "string" || row.role === "") continue;
     if (typeof row.ok !== "boolean" || !isMeasure(row.ms) || !isUsageRow(row.usage)) continue;
     if (row.runId !== undefined && !isRunId(row.runId)) continue;
+    if (row.resourceExhaustedReviews !== undefined && !isCount(row.resourceExhaustedReviews))
+      continue;
     if (!validGateIntegrityEvents(row.gateIntegrityEvents)) continue;
     const u = row.usage as Record<string, unknown>;
     // Each count is RE-DERIVED from the check rather than cast: `isUsageRow` already proved all six
@@ -170,6 +174,9 @@ export function validatedDispatches(value: unknown): DispatchUsageRow[] {
       },
       ...(row.runId === undefined ? {} : { runId: row.runId as DispatchUsageRow["runId"] }),
       ...(typeof row.stopReason === "string" ? { stopReason: row.stopReason } : {}),
+      ...(typeof row.resourceExhaustedReviews === "number"
+        ? { resourceExhaustedReviews: row.resourceExhaustedReviews }
+        : {}),
       ...(row.gateIntegrityEvents === undefined
         ? {}
         : { gateIntegrityEvents: gateIntegrityEventsFromUnknown(row.gateIntegrityEvents) }),

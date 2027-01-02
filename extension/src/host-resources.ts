@@ -12,6 +12,8 @@
  *     (v2 `memory.max`, v1 `memory.limit_in_bytes`).
  *   - Processes: the cgroup pid limit (v2 / v1 `pids.max`, docker
  *     `--pids-limit`), which counts threads too. Unset when unlimited (#1591).
+ *   - Temp: the free room of the reviewer-tree directory. A tmpfs there is
+ *     charged against memory rather than treated as additional capacity.
  *
  * The cgroup v2 limits are read along the process's own cgroup path up to the
  * root, so a limit set on a parent slice counts. No cgroup files (macOS, an
@@ -35,8 +37,12 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { type TempResources, readTempResources } from "./temp-resources.ts";
 
 const GIB = 1024 ** 3;
+
+/** A fresh checkout plus a from-scratch build is larger than one GiB. */
+export const REVIEWER_BUILD_BYTES = 2 * GIB;
 
 export interface HostResources {
   cpus: number;
@@ -46,6 +52,13 @@ export interface HostResources {
   cgroup: "v2" | "v1" | "none";
   /** The cgroup's `pids.max` (processes AND threads); absent when unlimited or unreadable. */
   pidsMax?: number;
+  /** Capacity of the directory used for reviewer trees, when it could be measured. */
+  temp?: TempResources;
+  /** Temp measurements in the host resource record. */
+  tempFreeBytes?: number;
+  tempTotalBytes?: number;
+  tempFs?: TempResources["filesystem"];
+  tempIsTmpfs?: boolean;
 }
 
 export interface HostBudget extends HostResources {
@@ -58,9 +71,10 @@ export interface HostBudget extends HostResources {
   /** Default verify concurrency: one run per 2 CPUs and per 2 GiB, at least 1. */
   verifyConcurrency: number;
   /**
-   * Concurrent lens children (#1591). A lens can run the product's gate, so it
-   * is sized like a workstream, and lowered by the pid limit at
-   * PIDS_PER_LENS each.
+   * Concurrent reviewer children (lens and adversarial; #1591). A reviewer can
+   * run the product's gate, so the budget is lowered by the pid limit at
+   * PIDS_PER_LENS each and by the temp space a from-scratch build needs. On
+   * tmpfs the filesystem capacity is charged against memory, not added beside it.
    */
   lensSlots: number;
 }
@@ -99,13 +113,23 @@ export function readHostResources(
   root = "/",
   osCpus: number = os.availableParallelism(),
   osMemory: number = os.totalmem(),
+  tempDir: string = os.tmpdir(),
 ): HostResources {
+  const temp = readTempResources(tempDir, path.join(root, "proc", "self", "mounts"));
   const out: HostResources = {
     cpus: osCpus,
     cpuSource: "os",
     memoryBytes: osMemory,
     memorySource: "os",
     cgroup: "none",
+    ...(temp === undefined
+      ? {}
+      : {
+          tempFreeBytes: temp.freeBytes,
+          tempTotalBytes: temp.totalBytes,
+          tempFs: temp.filesystem,
+          tempIsTmpfs: temp.filesystem === "tmpfs",
+        }),
   };
   const cgRoot = path.join(root, "sys", "fs", "cgroup");
   const lower = (
@@ -160,16 +184,45 @@ export function readHostResources(
 }
 
 /** Derive the budget from the host's resources. Pure. */
-export function budgetFor(r: HostResources): HostBudget {
+export function budgetFor(r: HostResources, tempOverride?: TempResources): HostBudget {
   const memGib = r.memoryBytes / GIB;
   const workstreamSlots = Math.max(1, Math.min(r.cpus * 2, Math.floor(memGib)));
+  const temp =
+    tempOverride ??
+    r.temp ??
+    (r.tempFreeBytes === undefined
+      ? undefined
+      : {
+          freeBytes: r.tempFreeBytes,
+          totalBytes: r.tempTotalBytes ?? r.tempFreeBytes,
+          filesystem: r.tempFs ?? (r.tempIsTmpfs === true ? "tmpfs" : "unknown"),
+        });
+  // A tmpfs is backed by RAM. Reserve its capacity before sizing reviewer
+  // builds; counting it again as independent temp capacity would over-admit.
+  const tmpfsBytes =
+    temp?.filesystem === "tmpfs" && Number.isFinite(temp.totalBytes)
+      ? Math.max(0, temp.totalBytes)
+      : 0;
+  const reviewerMemoryBytes = Math.max(0, r.memoryBytes - tmpfsBytes);
+  // On a tmpfs the build's pages and the compiler share RAM. Charge that
+  // shared pool at the build size instead of giving it a separate one-GiB
+  // memory allowance beside the temp-space allowance.
+  const reviewerMemoryShare = temp?.filesystem === "tmpfs" ? REVIEWER_BUILD_BYTES : GIB;
+  const reviewerMemorySlots = Math.max(1, Math.floor(reviewerMemoryBytes / reviewerMemoryShare));
+  const tempSlots =
+    temp === undefined
+      ? Number.POSITIVE_INFINITY
+      : Math.max(
+          1,
+          Math.floor((Number.isFinite(temp.freeBytes) ? temp.freeBytes : 0) / REVIEWER_BUILD_BYTES),
+        );
   const pidSlots =
     r.pidsMax === undefined ? workstreamSlots : Math.floor(r.pidsMax / PIDS_PER_LENS);
   return {
     ...r,
     workstreamSlots,
     verifyConcurrency: Math.max(1, Math.min(Math.floor(r.cpus / 2), Math.floor(memGib / 2))),
-    lensSlots: Math.max(1, Math.min(workstreamSlots, pidSlots)),
+    lensSlots: Math.max(1, Math.min(workstreamSlots, reviewerMemorySlots, pidSlots, tempSlots)),
   };
 }
 
@@ -203,9 +256,9 @@ export function verifyConcurrency(): number {
 }
 
 /**
- * Concurrent lens children allowed across the process (#1591).
- * `PI_ENSEMBLE_LENS_CONCURRENCY` wins (`0` = unbounded, the pre-#1591 fan-out);
- * otherwise the budget's.
+ * Concurrent reviewer children allowed across the process (lens and
+ * adversarial; #1591). `PI_ENSEMBLE_LENS_CONCURRENCY` wins (`0` = unbounded,
+ * the pre-#1591 fan-out); otherwise the budget's.
  */
 export function lensConcurrency(): number {
   return envCount("PI_ENSEMBLE_LENS_CONCURRENCY", 0) ?? hostBudget().lensSlots;

@@ -6,10 +6,11 @@
  *
  *   - The host. A lens can run the product's gate, so six lenses side by side
  *     can be six parallel test suites; in a container that exhausted
- *     `pids.max` and the runner's Bun aborted (#1591). The host bound comes
- *     from the host budget (`lensConcurrency`: CPUs, memory and the pid
- *     limit), or `PI_ENSEMBLE_LENS_CONCURRENCY` (`0` = unbounded). A large
- *     host's budget is above the roster size, so its fan-out is unchanged.
+ *     `pids.max` and the runner's Bun aborted (#1591). The same host pool also
+ *     admits the adversarial reviewer. Its bound comes from the host budget
+ *     (`lensConcurrency`: CPUs, memory, temp space and the pid limit), or
+ *     `PI_ENSEMBLE_LENS_CONCURRENCY` (`0` = unbounded). A large host's budget
+ *     is above the roster size, so its fan-out is unchanged.
  *   - The provider. One that limits concurrent requests per model answers the
  *     surplus with a 429 or "no free slot", and the lens retries burn on it.
  *     `PI_ENSEMBLE_LENS_MODEL_CONCURRENCY` caps lens children on one resolved
@@ -56,12 +57,26 @@ const slots = new Map<string, Slots>();
  * signal and returns at once, so the run still gets its "aborted" result row
  * instead of waiting out the lenses ahead of it.
  */
-async function takeSlot(
+type SlotRelease = () => void;
+
+function releaseSlot(key: string, s: Slots): SlotRelease {
+  return () => {
+    const next = s.waiting.shift();
+    if (next) next();
+    else {
+      s.active -= 1;
+      if (s.active === 0) slots.delete(key);
+    }
+  };
+}
+
+/** Take immediately when possible; only a full pool returns a promise. */
+function takeSlot(
   key: string,
   cap: number,
   what: string,
   signal?: AbortSignal,
-): Promise<(() => void) | undefined> {
+): SlotRelease | undefined | Promise<SlotRelease | undefined> {
   if (cap === 0) return undefined;
   const s = slots.get(key) ?? { active: 0, waiting: [] };
   slots.set(key, s);
@@ -69,7 +84,7 @@ async function takeSlot(
     trace(`lens-model-slots: ${what} (${s.active}/${cap} running)`);
     // The releaser hands its slot straight over, so `active` is not decremented
     // and re-taken: a new arrival cannot overtake a queued lens.
-    const took = await new Promise<boolean>((resolve) => {
+    return new Promise<boolean>((resolve) => {
       if (signal?.aborted) return resolve(false);
       const take = () => {
         signal?.removeEventListener("abort", leave);
@@ -82,19 +97,44 @@ async function takeSlot(
       };
       s.waiting.push(take);
       signal?.addEventListener("abort", leave, { once: true });
-    });
-    if (!took) return undefined;
-  } else {
-    s.active += 1;
+    }).then((took) => (took ? releaseSlot(key, s) : undefined));
   }
-  return () => {
-    const next = s.waiting.shift();
-    if (next) next();
-    else {
-      s.active -= 1;
-      if (s.active === 0) slots.delete(key);
+  s.active += 1;
+  return releaseSlot(key, s);
+}
+
+function withHostSlot<T>(
+  fn: () => Promise<T>,
+  signal: AbortSignal | undefined,
+  what: string,
+): Promise<T> {
+  const taken = takeSlot(HOST_KEY, lensConcurrency(), what, signal);
+  if (typeof taken === "function" || taken === undefined) {
+    // Do not yield before starting an immediately admitted child: its progress
+    // observer must be attached before a budget can abort the parent signal.
+    try {
+      return Promise.resolve(fn()).finally(() => taken?.());
+    } catch (err) {
+      taken?.();
+      return Promise.reject(err);
     }
-  };
+  }
+  return (async () => {
+    const release = await taken;
+    try {
+      return await fn();
+    } finally {
+      release?.();
+    }
+  })();
+}
+
+/** Run one reviewer in the host-wide pool shared by lens and adversarial reviews. */
+export async function withHostReviewerSlot<T>(
+  fn: () => Promise<T>,
+  signal?: AbortSignal,
+): Promise<T> {
+  return withHostSlot(fn, signal, "reviewer waits for a host reviewer slot");
 }
 
 /** Run `fn` holding a host lens slot and one of the lens's model slots. */
@@ -103,24 +143,20 @@ export async function withLensModelSlot<T>(
   fn: () => Promise<T>,
   signal?: AbortSignal,
 ): Promise<T> {
-  const releaseHost = await takeSlot(
-    HOST_KEY,
-    lensConcurrency(),
-    `${lens} waits for a host lens slot`,
+  return withHostSlot(
+    async () => {
+      const cap = lensModelConcurrency();
+      const key = cap === 0 ? "" : lensModelKey(lens);
+      const releaseModel = await takeSlot(key, cap, `${lens} waits for ${key}`, signal);
+      try {
+        return await fn();
+      } finally {
+        releaseModel?.();
+      }
+    },
     signal,
+    `${lens} waits for a host lens slot`,
   );
-  try {
-    const cap = lensModelConcurrency();
-    const key = cap === 0 ? "" : lensModelKey(lens);
-    const releaseModel = await takeSlot(key, cap, `${lens} waits for ${key}`, signal);
-    try {
-      return await fn();
-    } finally {
-      releaseModel?.();
-    }
-  } finally {
-    releaseHost?.();
-  }
 }
 
 /** Observability for tests: running and queued lens children on `lens`'s model. */

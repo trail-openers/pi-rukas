@@ -84,6 +84,8 @@ export interface DispatchUsageRow {
   stopReason?: string;
   /** Reviewer gate-integrity evidence, independent of the child's verdict. */
   gateIntegrityEvents?: DispatchResult["gateIntegrityEvents"];
+  /** Reviews in this result whose commands exhausted temp space or memory. */
+  resourceExhaustedReviews?: number;
 }
 
 /**
@@ -277,6 +279,7 @@ export function budgetFor(cfg: WorkConfig, state: LeanState): Budget | undefined
  * cost, which is the truth; `ok` is the step's own judgement.
  */
 export function dispatchUsageRow(result: DispatchResult): DispatchUsageRow {
+  const resourceExhaustedReviews = result.resourceExhaustedReviews ?? 0;
   return {
     role: result.role,
     ms: result.ms ?? 0,
@@ -286,6 +289,7 @@ export function dispatchUsageRow(result: DispatchResult): DispatchUsageRow {
     ...(result.gateIntegrityEvents === undefined
       ? {}
       : { gateIntegrityEvents: result.gateIntegrityEvents }),
+    ...(resourceExhaustedReviews <= 0 ? {} : { resourceExhaustedReviews }),
   };
 }
 

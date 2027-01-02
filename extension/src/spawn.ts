@@ -29,6 +29,7 @@ import { getPiInvocation } from "./pi-binary-resolve.ts";
 import type { PiJsonEvent, SpawnOptions } from "./pi-event-shapes.ts";
 import { kickPiResolutionProbe } from "./pi-version-probe.ts";
 import { emptyRunningState } from "./progress.ts";
+import { createResourceExhaustionTracker } from "./reviewer-resource-failures.ts";
 import { excludeToolsFor } from "./role-tools.ts";
 import { ROLES, isRoleName } from "./roles.ts";
 import { createBoundArmed } from "./spawn-bound-armed.ts";
@@ -310,6 +311,7 @@ async function spawnSpecialistInner(
   // model-silence bound applies — exactly one budget is armed at any poll.
   const inFlightTools = new InFlightTools();
   const segments = createDispatchSegments();
+  const resourceExhaustion = createResourceExhaustionTracker();
   // #1567 — what counts as progress, per spawn (child-progress.ts).
   const childProgress = new ChildProgress();
   // #1827 / #2943 — the reviewers' supervisors (skill re-read cap, post-verdict stop,
@@ -345,7 +347,7 @@ async function spawnSpecialistInner(
       onProgress: opts.onProgress,
       // #2644 — `stallLever` adds this stream's own two facts to the armed window.
       ...(stallLever(opts, childProgress, inFlightTools) ?? {}),
-      onRawEvent: opts.onRawEvent,
+      onRawEvent: resourceExhaustion.withCallback(opts.onRawEvent),
       onAgentEnd: (parsed) => {
         lastAgentEnd = parsed;
         if (!willRetryAfter(parsed)) prompt.complete();
@@ -416,11 +418,12 @@ async function spawnSpecialistInner(
   // longer show. The seam itself went in at `registerChild`, above every arm.
   const exitWait = startExitWait(child, exitKillSeam);
   let exitCode: number | null = null;
+  let exitSignal: NodeJS.Signals | null = null;
   try {
     // #3074 — the settle REAPS the child's process group (SIGTERM then SIGKILL,
     // awaited) whenever it leads one — the orphan incident was a review that
     // deleted its scratch dir while the tree it started ran on (settleChildExit).
-    [exitCode] = await settleChildExit(child, exitWait);
+    [exitCode, exitSignal] = await settleChildExit(child, exitWait);
     resources.settled = true;
   } finally {
     stopWallClockBackstop();
@@ -456,6 +459,7 @@ async function spawnSpecialistInner(
   // #1827 / #2943 — the reviewers' supervisors land HERE, after both attribution
   // passes (the ordering is load-bearing: spawn-review-supervisors.ts).
   reviewSupervisors.supervisors.apply(result, appendStderr, traceWarn);
+  resourceExhaustion.apply(result, stderr, exitSignal);
   gi.finalizeDispatchResult(result, transcriptPath, gate);
   result.modelSource = modelChoice.source;
   // #1847 — the wall-clock budget behind each kill, written onto the result by the
