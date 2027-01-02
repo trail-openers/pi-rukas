@@ -282,7 +282,9 @@ export async function directVerifyOutcome(
     const rosterBaseline = directRosterBaseline(built, config.verify.roster ?? config.verify.test);
     const rosterDisclosure = rosterBaseline.reason;
     const rosterLegDisclosure =
-      rosterBaseline.problem === undefined && rosterDisclosure !== "" ? rosterDisclosure : undefined;
+      rosterBaseline.problem === undefined && rosterDisclosure !== ""
+        ? rosterDisclosure
+        : undefined;
     if (rosterBaseline.record !== undefined) preexistingFailures.roster = rosterBaseline.record;
     if (built.status === "roster") {
       roster = built.record;

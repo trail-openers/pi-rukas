@@ -29,10 +29,7 @@ export function directRosterBaseline(
   built: ProjectRosterOutcome,
   cmd: string | undefined,
 ): { record?: PreexistingTierRecord; reason: string; problem?: string } {
-  if (
-    (built.status !== "roster" && built.status !== "red") ||
-    built.record === undefined
-  )
+  if ((built.status !== "roster" && built.status !== "red") || built.record === undefined)
     return { reason: "" };
   const record = built.record;
   const names = [
@@ -51,8 +48,7 @@ export function directRosterBaseline(
     };
   const disclosure = { cmd, names, total: names.length, baseSha: record.baseSha };
   const problem = preexistingFailuresProblem({ full: disclosure }, { complete: true });
-  if (problem !== undefined)
-    return { reason: `base excuse refused: ${problem}`, problem };
+  if (problem !== undefined) return { reason: `base excuse refused: ${problem}`, problem };
   return {
     record: disclosure,
     reason: preexistingDisclosureReason("roster", record.baseSha, names),

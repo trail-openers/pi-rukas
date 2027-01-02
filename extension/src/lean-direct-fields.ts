@@ -357,10 +357,15 @@ export function buildDirectVerify(value: unknown): DirectVerifyRecord {
   const disclosureComplete =
     v.preexistingFailures === undefined ||
     (typeof v.reason === "string" && reasonNamesEveryFailure(v.reason, v.preexistingFailures));
-  if (v.preexistingFailures !== undefined && (disclosureProblem !== undefined || !disclosureComplete)) {
+  if (
+    v.preexistingFailures !== undefined &&
+    (disclosureProblem !== undefined || !disclosureComplete)
+  ) {
     // Never turn an undisclosed excuse into an unqualified green by dropping its invalid field.
     const verifiedHead =
-      typeof v.verifiedHead === "string" && isFullCommitSha(v.verifiedHead) ? v.verifiedHead : undefined;
+      typeof v.verifiedHead === "string" && isFullCommitSha(v.verifiedHead)
+        ? v.verifiedHead
+        : undefined;
     return {
       verdict: verifiedHead === undefined ? "unknown" : "red",
       ...(verifiedHead === undefined ? {} : { verifiedHead }),
