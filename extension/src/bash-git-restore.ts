@@ -6,6 +6,7 @@
  * without accidentally allowing a directory, a path list, or a bare reset.
  */
 
+import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import type { Segment } from "./bash-api-argv.ts";
 import { commandSegments } from "./bash-api-segments.ts";
@@ -300,10 +301,15 @@ export function scanGitRestore(command: string, cwd = process.cwd()): GitRestore
         // Without `--`, git still accepts path arguments. A branch switch has
         // one non-option operand; a tree-ish plus a path, a path list, or an
         // operand naming an index blob/tree is a restore, not a branch switch.
+        // A missing -C target cannot discard work; an existing one still fails
+        // closed when neither the branch nor the path probe is conclusive.
         if (
           call.unresolved ||
           call.cwdUnresolved ||
-          (call.directoryRedirect === true && !branchCreation && !branchSwitch) ||
+          (call.directoryRedirect === true &&
+            !branchCreation &&
+            !branchSwitch &&
+            existsSync(call.cwd)) ||
           force ||
           pathspec ||
           args.includes(".") ||
