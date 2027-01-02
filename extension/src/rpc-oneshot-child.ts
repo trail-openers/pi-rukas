@@ -42,17 +42,21 @@
  * answer, not as a timeout.
  *
  * What it deliberately does NOT own: the spawn (each caller assembles its own
- * child, with its own argv, env, fence and process group), the kill (each caller
- * keeps its own bound and its own kill site, so a hung child is still ended by the
- * bound that already exists), and the reader (the re-ask readers take the LAST
- * `agent_end`, because a resumed session replays earlier turns — that rule stays
- * with the reader that states why).
+ * child, with its own argv, env, fence and process group), the caller's optional
+ * wall-bound kill (each caller keeps its own bound and kill site), and the reader
+ * (the re-ask readers take the LAST `agent_end`, because a resumed session replays
+ * earlier turns — that rule stays with the reader that states why). The shared
+ * silence poll is owned here so an absent wall bound cannot remove hang supervision.
  */
 
 import type { ChildProcess } from "node:child_process";
+import { ChildProgress } from "./child-progress.ts";
+import type { PiJsonEvent } from "./pi-event-shapes.ts";
 import { redactSecrets } from "./secret-patterns.ts";
+import { createInactivityPoll } from "./spawn-inactivity-poll.ts";
+import { InFlightTools, isStdinEcho } from "./spawn-inflight.ts";
 import { createStderrAppend } from "./spawn-support.ts";
-import { trace } from "./trace.ts";
+import { trace, traceWarn } from "./trace.ts";
 
 /** The bound on the stderr tail ONE TRACE LINE may carry. The run keeps the ring's own bound
  *  (`spawn-support.ts`'s 64 KiB); a log line is a different surface, and a whole ring of it would
@@ -149,12 +153,14 @@ export type OneShotChildRun = {
   spawnError?: string;
   /** The caller's own settle said the bound ended this child. */
   timedOut: boolean;
+  /** The shared silence poll, rather than the optional wall bound, ended this child. */
+  inactivityKilled?: boolean;
 };
 
-/** The settle a caller supplies: it arms the bound, kills the child, and resolves
- *  when the child is gone. It must listen for `exit` AND `error` — this module arms
- *  no timer of its own, so a caller that resolved only on `exit` would hang on a
- *  child that never started. */
+/** The settle a caller supplies: it arms the optional wall bound, kills the child,
+ *  and resolves when the child is gone. It must listen for `exit` AND `error` — the
+ *  shared silence poll does not replace that listener, so a caller that resolved
+ *  only on `exit` would hang on a child that never started. */
 export type OneShotSettle = () => Promise<{ timedOut: boolean }>;
 
 /** The stream trio a pump needs, typed apart from `ChildProcess` so a case can
@@ -174,7 +180,10 @@ export type OneShotChildEvents = {
 
 /** The pump: the only reader of the child's stdout and the only closer of its
  *  stdin, apart from the exit/error closes in {@link runOneShotChild}. */
-export function attachAgentEndStdinClose(child: OneShotChildStreams): {
+export function attachAgentEndStdinClose(
+  child: OneShotChildStreams,
+  observeLine?: (line: string) => string,
+): {
   /** The accumulated stdout: every byte the child wrote, counted past the retained
    *  tail, so it is the overflow signal and not a measure of what is kept. */
   stdoutSize: () => number;
@@ -185,6 +194,8 @@ export function attachAgentEndStdinClose(child: OneShotChildStreams): {
    *  and past that a tail of the newest bytes bounded by {@link ONE_SHOT_STDOUT_TAIL_BYTES}
    *  (whole-chunk eviction, so it can run over by up to one chunk). */
   rawStdout: () => string;
+  /** The last non-echo stdout line, used by the shared silence poll. */
+  lastActivityAt: () => number;
 } {
   const chunks: Buffer[] = [];
   let stdoutSize = 0;
@@ -192,6 +203,19 @@ export function attachAgentEndStdinClose(child: OneShotChildStreams): {
   let overflowed = false;
   let tail = "";
   let answered = false;
+  let lastActivityAt = Date.now();
+  const observe = (line: string): void => {
+    if (line.trim() === "") return;
+    let kind = "unparsed stdout";
+    if (observeLine !== undefined) {
+      try {
+        kind = observeLine(line);
+      } catch (err) {
+        traceWarn(`rpc oneshot: line observer failed: ${String(err)}`);
+      }
+    }
+    if (!isStdinEcho(kind)) lastActivityAt = Date.now();
+  };
   const closeStdin = (): void => {
     if (answered) return;
     answered = true;
@@ -246,6 +270,7 @@ export function attachAgentEndStdinClose(child: OneShotChildStreams): {
     while (nl >= 0) {
       const line = tail.slice(0, nl);
       tail = tail.slice(nl + 1);
+      observe(line);
       if (isFinalAgentEndLine(line)) closeStdin();
       nl = tail.indexOf("\n");
     }
@@ -253,12 +278,14 @@ export function attachAgentEndStdinClose(child: OneShotChildStreams): {
   // A final line with no newline is still the answer: an unbuffered child can write
   // `agent_end` and exit in one flush.
   child.stdout?.on("end", () => {
+    observe(tail);
     if (tail !== "" && isFinalAgentEndLine(tail)) closeStdin();
   });
   return {
     stdoutSize: () => stdoutSize,
     answered: () => answered,
     rawStdout: () => Buffer.concat(chunks).toString("utf8"),
+    lastActivityAt: () => lastActivityAt,
   };
 }
 
@@ -266,16 +293,30 @@ export function attachAgentEndStdinClose(child: OneShotChildStreams): {
  * The ONE prompt a one-shot child gets: write it, keep stdin open, and end it on
  * the first `agent_end` the child prints.
  *
- * `settle` is the caller's own bound and kill — this module kills nothing and arms
- * no timer, so the backstop each child already carries stays the thing that ends a
- * child that never answers.
+ * `settle` owns the caller's optional wall bound and kill. The shared silence poll
+ * below owns model/tool inactivity supervision, so removing that wall never leaves
+ * a silent one-shot child without a hang detector.
  */
 export async function runOneShotChild(
   child: ChildProcess,
   prompt: string,
   settle: OneShotSettle,
 ): Promise<OneShotChildRun> {
-  const pump = attachAgentEndStdinClose(child);
+  const inFlightTools = new InFlightTools();
+  const childProgress = new ChildProgress();
+  const pump = attachAgentEndStdinClose(child, (line) => {
+    let parsed: PiJsonEvent | undefined;
+    try {
+      parsed = JSON.parse(line) as PiJsonEvent;
+    } catch {
+      // The pump's activity clock still counts unparseable output.
+    }
+    if (parsed !== undefined) {
+      inFlightTools.observe(parsed);
+      childProgress.observe(parsed);
+    }
+    return parsed?.type ?? "unparsed stdout";
+  });
   const appendStderr = createStderrAppend();
   child.stderr?.on("data", (d: Buffer | string) => appendStderr(d));
   const closeUnansweredStdin = (): void => {
@@ -292,6 +333,8 @@ export async function runOneShotChild(
   // its own kill, not about the child.
   let status: { exitCode?: number; signal?: string } | undefined;
   let spawnError: string | undefined;
+  let childEnded = false;
+  let inactivityKilled = false;
   const events = child as OneShotChildEvents;
   if (typeof events.on === "function") {
     const on = events.on.bind(child) as (
@@ -299,6 +342,7 @@ export async function runOneShotChild(
       listener: (...args: never[]) => void,
     ) => void;
     on("exit", (code: unknown, signal: unknown) => {
+      childEnded = true;
       if (spawnError !== undefined) return;
       status = {
         ...(code === null || code === undefined ? {} : { exitCode: code as number }),
@@ -313,6 +357,7 @@ export async function runOneShotChild(
     // A child that never started emits `error` and NEVER `exit`; it also has no
     // status to report, so an error seen here outvotes any status event.
     on("error", (err: unknown) => {
+      childEnded = true;
       spawnError =
         typeof err === "object" && err !== null && "code" in err
           ? String((err as { code?: unknown }).code ?? err)
@@ -320,6 +365,15 @@ export async function runOneShotChild(
       closeUnansweredStdin();
     });
   }
+  const inactivityPoll = createInactivityPoll({
+    child,
+    inFlightTools,
+    lastActivityAt: pump.lastActivityAt,
+    childProgress,
+    onKill: () => {
+      if (!childEnded) inactivityKilled = true;
+    },
+  });
   try {
     child.stdin?.write(promptLine(prompt));
   } catch {
@@ -330,18 +384,24 @@ export async function runOneShotChild(
   // Deliberately NOT here: `child.stdin?.end()`. Pi's rpc mode shuts down on
   // stdin's end without waiting for the prompt it started, so closing it now is the
   // defect this module exists to close.
-  const settled = await settle();
+  let settled: Awaited<ReturnType<OneShotSettle>>;
+  try {
+    settled = await settle();
+  } finally {
+    inactivityPoll.stop();
+  }
   closeUnansweredStdin();
   // Node can emit `exit` before the final stdout data and `end` events. Yield
   // once so those already-queued callbacks run before the retained stream is
   // read, without waiting forever on a descendant that inherited the pipe.
+  const killed = settled.timedOut || inactivityKilled;
   const exited = typeof child.exitCode === "number" || typeof child.signalCode === "string";
-  if (!settled.timedOut && exited) await new Promise<void>((resolve) => setImmediate(resolve));
+  if (!killed && exited) await new Promise<void>((resolve) => setImmediate(resolve));
   const stderrTail = redactSecrets(appendStderr.toString()).text.trim();
   // A bound kill is the one arm that claims no status: the child was still running
   // when the caller's timer fired, so whatever the handle reports afterwards is the
   // caller's own SIGTERM/SIGKILL landing, not something the child said.
-  const exit = settled.timedOut || spawnError !== undefined ? undefined : status;
+  const exit = killed || spawnError !== undefined ? undefined : status;
   return {
     rawStdout: pump.rawStdout(),
     ...(stderrTail === "" ? {} : { stderrTail }),
@@ -349,6 +409,7 @@ export async function runOneShotChild(
       ? {}
       : { exit }),
     ...(spawnError === undefined ? {} : { spawnError }),
-    timedOut: settled.timedOut,
+    timedOut: killed,
+    ...(inactivityKilled ? { inactivityKilled: true } : {}),
   };
 }

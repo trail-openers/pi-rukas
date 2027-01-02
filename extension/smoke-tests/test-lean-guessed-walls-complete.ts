@@ -6,7 +6,7 @@ import { direct, reviewer } from "./lib/lean-direct-proof-fixture.ts";
 import { directProofClock } from "../src/lean-direct-proof-clock.ts";
 import { DEFAULT_BUDGETS, defaultConfig } from "../src/lean/config.ts";
 import { ciTierBudgetMs } from "../src/lean/ci-tier-budget.ts";
-import { tierTimeoutMs } from "../src/lean/tier-minutes.ts";
+import { VERIFY_PROCESS_TIMEOUT_MS, tierTimeoutMs } from "../src/lean/tier-minutes.ts";
 import { armBudget } from "../src/lean/step-budget.ts";
 import { runTier } from "../src/lean/verify-steps.ts";
 import type { DispatchResult } from "../src/types.ts";
@@ -28,8 +28,9 @@ assert.equal(
   "B5: an explicit CI row still supplies its timeout",
 );
 
-// The actual tier executor receives no timeout when neither the project nor the caller set one.
-// The clock jumps past the old 30-minute wall; the old default would reject this run as timed out.
+// The actual tier executor receives only the named last-resort process guard when neither the
+// project nor the caller set a tier wall. The clock jumps past the old 30-minute tier wall; that
+// retired wall would reject this run, while the process guard is still above it.
 {
   const realNow = Date.now;
   let now = realNow();
@@ -45,7 +46,11 @@ assert.equal(
       return { stdout: "", stderr: "" };
     }) as never);
     assert.equal(result.kind, "pass", "D2: a tier past the old wall is not killed by it");
-    assert.equal(seen?.timeout, undefined, "D2: a tier run without a setting is unbounded");
+    assert.equal(
+      seen?.timeout,
+      VERIFY_PROCESS_TIMEOUT_MS,
+      "D2: no tier wall, but the single process keeps its named hang guard",
+    );
   } finally {
     Date.now = realNow;
   }

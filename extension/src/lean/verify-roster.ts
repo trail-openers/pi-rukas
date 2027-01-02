@@ -16,7 +16,7 @@ import {
   ROSTER_NAMES_CAP,
   projectRosterProblem,
 } from "./state-outcome-maps.ts";
-import { tighterTierTimeout } from "./tier-minutes.ts";
+import { verifyProcessTimeoutMs } from "./tier-minutes.ts";
 import { probeWorktreePath } from "./verify-baseline.ts";
 import { listProjectTestFilesAtBase, undeliveredDeps } from "./verify-roster-base.ts";
 import {
@@ -285,8 +285,8 @@ export async function buildProjectRoster(opts: {
   if (shared.length > 0) {
     // The whole base suite takes the time the gate has left. With none left the failure is not excused.
     // Capped by the per-run timeout every run has: an unbounded gate clock must not make the run unbounded.
-    const ms = tighterTierTimeout(timeoutMs, opts.remainingMs?.());
-    if (ms !== undefined && ms < 1)
+    const ms = verifyProcessTimeoutMs(timeoutMs, opts.remainingMs?.());
+    if (ms < 1)
       return none(
         `the narrowed base run fails ${clip(shared)} too, and no time is left for the whole base suite that would judge it`,
       );
@@ -370,7 +370,7 @@ export async function buildProjectRoster(opts: {
       const againAt = clock();
       // What the first run left in the tree must not be what makes the second one pass.
       await resetGateTree(exec, wt, "HEAD");
-      const again = await runHead(tighterTierTimeout(timeoutMs, room));
+      const again = await runHead(verifyProcessTimeoutMs(timeoutMs, room));
       const passedAgain = new Set(again.ran ? again.passed : []);
       opts.legSeconds?.({ head: secondsOf(clock, againAt - headMs) });
       if (

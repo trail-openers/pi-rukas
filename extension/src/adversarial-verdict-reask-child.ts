@@ -324,8 +324,8 @@ async function runReaskChild(
   onReap(() => reapProcessGroup(child));
   attachStdinErrorGuard(child.stdin, VERDICT_REASK_SOURCE_TAG);
   // ONE prompt, stdin held open, and the close done by the first `agent_end`. An
-  // operator-supplied bound stays the backstop; with no bound the child ends on
-  // its exit or error, while the silence detectors remain outside this seam.
+  // operator-supplied bound stays the backstop; the shared one-shot silence poll
+  // remains the hang detector when no bound is armed.
   const settle = () => {
     let done = false;
     let timer: ReturnType<typeof setTimeout> | undefined;

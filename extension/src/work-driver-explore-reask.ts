@@ -341,8 +341,10 @@ async function runExploreReaskChild(
   // stays unreadable here exactly as it would have on a clean exit. Only a child
   // that printed nothing at all fails as a timeout.
   if (run.timedOut && text === "") {
+    const cause =
+      run.inactivityKilled === true ? "silence supervision" : `${String(args.boundMs)}ms bound`;
     traceWarnReask(
-      `the child hit its ${String(args.boundMs)}ms bound without printing a reply${oneShotFailureDetail(run)}`,
+      `the child hit its ${cause} without printing a reply${oneShotFailureDetail(run)}`,
     );
     return { ok: false, reason: "timeout", ...detailFields(run) };
   }

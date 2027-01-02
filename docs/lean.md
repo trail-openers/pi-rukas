@@ -369,16 +369,18 @@ or `ready` refuses the run.
 - **`version`** — must be exactly `1`; anything else, including absent, is
   invalid.
 - **`verify.fast` / `verify.full`** — shell strings run with `cwd` at the
-  worktree root, fast before full — the first red tier ends the loop, each under its own
-  bound, with no wall unless `verify.tierMinutes` says otherwise. A committed `.pi/verify-cmd` supplies the full tier
+  worktree root, fast before full — the first red tier ends the loop. There is no configurable
+  tier wall unless `verify.tierMinutes` says otherwise; every individual process keeps a
+  60-minute last-resort hang guard, clamped to the host deadline. A committed `.pi/verify-cmd` supplies the full tier
   when `verify.full` is absent. The gate and `ci` read it at the verified head; `ready` reads it at the base.
   Without `work.json`, the loader also supplies that fallback at the base, reachable when the caller gives the
   test commands ([below](#test-commands-from-the-caller)).
 - **`verify.tierMinutes`** — how many minutes one run of `verify.fast`, of `verify.full` or of
   the project roster may take in the `direct` step's gate, and the full check of `merge-check` when it
-  comes from this file: a whole number from 1 to 1440, with no wall when absent.
-  A run that is cut makes that gate `unknown`, which withholds the certificate, so a project whose suite
-  needs longer sets this. Two limits stay above it. With a deadline
+  comes from this file: a whole number from 1 to 1440, with no configurable tier wall when absent.
+  The independent per-process hang guard still applies, and an individual test file keeps its
+  120-second timeout. A run that is cut makes that gate `unknown`, which withholds the certificate, so a project whose suite
+  needs longer sets this. The host deadline and process guard still apply. With a deadline
   from the host, 23 minutes of what is left when the gate starts are kept for the review and the handoff; one
   run of a check gets at most half of the rest, and the roster half of that. And a headless run ends as `driver-wedged` after 6 hours,
   which no setting moves. The `ci` step runs `verify.full`

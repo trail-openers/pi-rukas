@@ -40,6 +40,7 @@ import { ciDeps } from "../src/lean/ci-deps.ts";
 import { CI_POLL_MS } from "../src/lean/ci-poll.ts";
 import { execp } from "../src/exec.ts";
 import { cleanUp, run, viewAt } from "./lib/lean-ci-recorder.ts";
+import { VERIFY_PROCESS_TIMEOUT_MS } from "../src/lean/tier-minutes.ts";
 import { VerifyInfraError } from "../src/lean/verify-types.ts";
 
 let exit = 0;
@@ -87,11 +88,12 @@ function assert(cond: boolean, msg: string): void {
     `(n) one wait of a minute between the two reads (${JSON.stringify(r.slept)})`,
   );
   // With no `budgets.ci.minutes` setting there is no tier wall to invent after
-  // the wait; an explicit row is covered by test-lean-ci-tier-budget.ts.
+  // the wait; the executor's independent process guard remains. An explicit row
+  // is covered by test-lean-ci-tier-budget.ts.
   const rBound = await run({ full: "true", clockMs: 0, tierTimeoutMs: null });
   assert(
-    rBound.tierTimeoutMs === undefined,
-    `(n) the tier has no wall without budgets.ci.minutes (${String(rBound.tierTimeoutMs)})`,
+    rBound.tierTimeoutMs === VERIFY_PROCESS_TIMEOUT_MS,
+    `(n) the tier has only its process guard without budgets.ci.minutes (${String(rBound.tierTimeoutMs)})`,
   );
 }
 

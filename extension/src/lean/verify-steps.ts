@@ -17,6 +17,7 @@ import { projectCommandEnv } from "../lean-project-env.ts";
  */
 import { guardCompilerIntegrity, packageDirFor } from "../work-driver-toolchain-canary.ts";
 import { neverStarted, wasKilled } from "./specify-proof.ts";
+import { verifyProcessTimeoutMs } from "./tier-minutes.ts";
 import { withShellTier } from "./verify-roster-command.ts";
 import { type VerifyExec, VerifyInfraError, type VerifyTiers } from "./verify-types.ts";
 
@@ -111,10 +112,11 @@ export async function runTier(
   exec: VerifyExec,
   timeoutMs?: number,
 ): Promise<Executed> {
+  const processTimeoutMs = verifyProcessTimeoutMs(timeoutMs);
   const ran = await withShellTier(cmd, wt, (command) =>
     exec(command, {
       cwd: wt,
-      timeout: timeoutMs,
+      timeout: processTimeoutMs,
       maxBuffer: 16 * 1024 * 1024,
       killGroup: true,
       env: projectCommandEnv(process.env, wt),
@@ -135,7 +137,7 @@ export async function runTier(
   // timeout (`verify.<tier> ... was killed or timed out`), so this wording is a contract, not prose.
   if (wasKilled(err))
     throw new VerifyInfraError(
-      `the verify.${name} tier was killed or timed out${timeoutMs === undefined ? "" : ` at ${timeoutMs}ms`}: ${cmd}`,
+      `the verify.${name} tier was killed or timed out at ${processTimeoutMs}ms: ${cmd}`,
       "killed",
     );
   // `execp` stamps `overflow` on the maxBuffer path and NOT `timedOutKill`, so a chatty tier is not

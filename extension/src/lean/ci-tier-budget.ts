@@ -13,6 +13,7 @@
  */
 import { MINUTE_MS, clampToCycleDeadline } from "./deadline.ts";
 import type { HandlerCtx } from "./engine.ts";
+import { VERIFY_PROCESS_TIMEOUT_MS } from "./tier-minutes.ts";
 
 /**
  * The full tier's wall clock, or the handback naming the cycle deadline if the
@@ -20,7 +21,8 @@ import type { HandlerCtx } from "./engine.ts";
  *
  * The tier's bound is the config's `ci` minutes again — sequential after the
  * wait — with `depsTierTimeoutMs` winning when set. With no setting or deadline
- * there is no wall; an absent deadline never shrinks an explicit bound.
+ * there is no configurable tier wall; the executor's independent process guard
+ * still applies, and an absent deadline never shrinks an explicit bound.
  */
 export function ciTierBudgetMs(
   ctx: HandlerCtx,
@@ -32,7 +34,7 @@ export function ciTierBudgetMs(
   return clampToCycleDeadline(
     ctx.run.deadlineMs,
     ctx.now(),
-    own ?? Number.POSITIVE_INFINITY,
+    own ?? VERIFY_PROCESS_TIMEOUT_MS,
     "ci full tier",
   );
 }

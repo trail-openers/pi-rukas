@@ -33,9 +33,9 @@ export interface CiDeps {
    */
   readVerifyCmd?: (wt: string, head: string) => Promise<string | undefined>;
   /**
-   * The full tier's wall clock, in ms. Production leaves it unset and the step takes
-   * the `ci` budget's minutes, so a hung suite is an observed timeout rather than a
-   * wedged run. It bounds the TIER alone: the forge wait has its own bound of the
+   * The full tier's optional wall clock, in ms. Production leaves it unset unless the
+   * `ci` budget names one; the executor's independent process guard still ends a wedged run.
+   * It bounds the TIER alone: the forge wait has its own bound of the
    * same size ({@link CiDeps.waitTimeoutMs}) and the two run in sequence.
    */
   tierTimeoutMs?: number;

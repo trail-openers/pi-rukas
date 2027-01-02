@@ -31,7 +31,7 @@ import { worktreePath } from "../worktree.ts";
 import { leanBaselineBaseSetupEnabled } from "./baseline-base-setup-switch.ts";
 import { neverStarted, wasKilled } from "./specify-proof.ts";
 import { NO_HOOKS } from "./specify-reset.ts";
-import { tighterTierTimeout } from "./tier-minutes.ts";
+import { tighterTierTimeout, verifyProcessTimeoutMs } from "./tier-minutes.ts";
 import { undeliveredDeps } from "./verify-roster-base.ts";
 import { withShellTier } from "./verify-roster-command.ts";
 import type { VerifyExec } from "./verify-types.ts";
@@ -75,9 +75,10 @@ async function tierCode(
   cwd: string,
   timeoutMs: number | undefined,
 ): Promise<unknown> {
+  const processTimeoutMs = verifyProcessTimeoutMs(timeoutMs);
   return await exec(cmd, {
     cwd,
-    timeout: timeoutMs,
+    timeout: processTimeoutMs,
     maxBuffer: 16 * 1024 * 1024,
     killGroup: true,
     env: projectCommandEnv(process.env, cwd),
@@ -288,9 +289,9 @@ export async function probeTierAtBase(opts: {
       }
     }
     trace(`lean/verify: baseline probe — running \`${cmd}\` at base ${baseSha.slice(0, 12)}`);
-    // Provisioning consumes the same run budget as the tier. The symlink-only path keeps its
-    // original bound and does not read the deadline at all.
-    const tierTimeoutMs = viaHook ? tighterTierTimeout(timeoutMs, remainingMs?.()) : timeoutMs;
+    // Provisioning consumes the same run budget as the tier. Both provisioning paths clamp the
+    // tier to the host deadline left; the per-process guard is applied by `tierCode` as well.
+    const tierTimeoutMs = verifyProcessTimeoutMs(timeoutMs, remainingMs?.());
     const ran = await withShellTier(cmd, abs, (command) =>
       tierCode(exec, command, abs, tierTimeoutMs),
     );

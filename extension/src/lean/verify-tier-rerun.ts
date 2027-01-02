@@ -9,6 +9,7 @@
  * `verify-baseline.ts` so a kill cannot mean two different things in one pipeline.
  */
 import { projectCommandEnv } from "../lean-project-env.ts";
+import { verifyProcessTimeoutMs } from "./tier-minutes.ts";
 import { withShellTier } from "./verify-roster-command.ts";
 import type { VerifyExec } from "./verify-types.ts";
 
@@ -24,10 +25,11 @@ export async function tierRunStream(
   cwd: string,
   timeoutMs?: number,
 ): Promise<{ ran: unknown; stream: string }> {
+  const processTimeoutMs = verifyProcessTimeoutMs(timeoutMs);
   const ran = await withShellTier(cmd, cwd, (command) =>
     exec(command, {
       cwd,
-      timeout: timeoutMs,
+      timeout: processTimeoutMs,
       maxBuffer: 16 * 1024 * 1024,
       killGroup: true,
       env: projectCommandEnv(process.env, cwd),

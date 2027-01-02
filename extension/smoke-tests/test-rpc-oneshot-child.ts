@@ -230,6 +230,44 @@ const { assert, failures } = makeAssert();
   );
 }
 
+// ── (8) SILENCE SUPERVISION IS PRESENT EVEN WITHOUT A WALL CLOCK ───────────
+{
+  const realNow = Date.now;
+  const realSetInterval = globalThis.setInterval;
+  const realClearInterval = globalThis.clearInterval;
+  let now = 0;
+  let tick: (() => void) | undefined;
+  let resolveSettle: ((value: { timedOut: boolean }) => void) | undefined;
+  try {
+    Date.now = () => now;
+    globalThis.setInterval = ((fn: () => void) => {
+      tick = fn;
+      return { unref: () => undefined } as unknown as NodeJS.Timeout;
+    }) as typeof setInterval;
+    globalThis.clearInterval = (() => undefined) as typeof clearInterval;
+    const c = fakeChild();
+    const pending = new Promise<{ timedOut: boolean }>((resolve) => {
+      resolveSettle = resolve;
+    });
+    const running = runOneShotChild(c.child, "prompt", () => pending);
+    assert(tick !== undefined, "(8) the one-shot run arms the silence poll without a wall bound");
+    now = 31 * 60_000;
+    tick?.();
+    c.emitExit({ exitCode: null, signal: "SIGTERM" });
+    resolveSettle?.({ timedOut: false });
+    const run = await running;
+    assert(
+      run.timedOut === true && run.inactivityKilled === true,
+      `(8) a silent child is ended by silence supervision, not left to its optional bound (${JSON.stringify(run)})`,
+    );
+  } finally {
+    resolveSettle?.({ timedOut: false });
+    Date.now = realNow;
+    globalThis.setInterval = realSetInterval;
+    globalThis.clearInterval = realClearInterval;
+  }
+}
+
 console.log(
   `\nrpc oneshot child ${failures() === 0 ? "green" : "RED"} (${String(failures())} failing)`,
 );

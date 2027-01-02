@@ -7,6 +7,10 @@
  */
 import { type ExecOpts, execp } from "../src/exec.ts";
 import { loadWorkConfig } from "../src/lean/config.ts";
+import {
+  VERIFY_PROCESS_TIMEOUT_MS,
+  verifyProcessTimeoutMs,
+} from "../src/lean/tier-minutes.ts";
 import { fullFact } from "../src/merge-check/full.ts";
 import type { MergedTree } from "../src/merge-check/types.ts";
 import { assert, exit } from "./lib/assert-rig.ts";
@@ -73,17 +77,29 @@ const wide = await gateBounds({ ...SUITE, tierMinutes: 90 });
 const plain = await gateBounds(SUITE);
 for (const leg of ["fast", "full", "roster"]) {
   assert(wide.get(leg) === 90 * MINUTE, `the gate gives ${leg} the project's 90 minutes (got ${wide.get(leg)})`);
-  assert(plain.get(leg) === undefined, `without the setting ${leg} has no wall (got ${plain.get(leg)})`);
+  assert(
+    plain.get(leg) === VERIFY_PROCESS_TIMEOUT_MS,
+    `without the setting ${leg} has only the process hang guard (got ${plain.get(leg)})`,
+  );
 }
 
 // ── merge-check's full check ───────────────────────────────────────────────
-async function mergeBound(verify: Record<string, unknown>): Promise<number | undefined> {
+async function mergeBound(
+  verify: Record<string, unknown>,
+  checkCommand?: string,
+): Promise<number | undefined> {
   const file = JSON.stringify({ version: 1, verify });
   const { repoRoot, baseSha, cleanup } = makeRepo({ ".pi/work.json": file });
   let bound: number | undefined;
   try {
     await fullFact(
-      { repoRoot, base: "main", head: "feature", ticket: "" },
+      {
+        repoRoot,
+        base: "main",
+        head: "feature",
+        ticket: "",
+        ...(checkCommand === undefined ? {} : { checkCommand }),
+      },
       { path: repoRoot, scratchRepo: repoRoot, baseSha } as unknown as MergedTree,
       {
         exec: (async (_cmd: string, o?: Options) => {
@@ -101,6 +117,25 @@ assert(
   (await mergeBound({ full: "true", tierMinutes: 90 })) === 90 * MINUTE,
   "merge-check gives the full check the project's 90 minutes",
 );
-assert((await mergeBound({ full: "true" })) === undefined, "and no wall without the setting");
+assert(
+  (await mergeBound({ full: "true" })) === VERIFY_PROCESS_TIMEOUT_MS,
+  "and only the process hang guard without the setting",
+);
+assert(
+  (await mergeBound({}, "true")) === VERIFY_PROCESS_TIMEOUT_MS,
+  "a standalone checkCommand keeps the process hang guard without a project config",
+);
+assert(
+  verifyProcessTimeoutMs(undefined, 30 * MINUTE) === 30 * MINUTE,
+  "the process guard clamps to a live host deadline",
+);
+assert(
+  verifyProcessTimeoutMs(90 * MINUTE, 2 * 60 * MINUTE) === 90 * MINUTE,
+  "an explicit project wall is not shortened by the default process guard",
+);
+assert(
+  verifyProcessTimeoutMs(90 * MINUTE, 30 * MINUTE) === 30 * MINUTE,
+  "a live host deadline still shortens an explicit project wall",
+);
 
 process.exit(exit);

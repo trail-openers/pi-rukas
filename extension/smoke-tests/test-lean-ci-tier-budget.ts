@@ -27,6 +27,7 @@
 import { CI_POLL_MS } from "../src/lean/ci-poll.ts";
 import { handoffAllowanceMs } from "../src/lean/deadline.ts";
 import { cleanUp, run, viewAt } from "./lib/lean-ci-recorder.ts";
+import { VERIFY_PROCESS_TIMEOUT_MS } from "../src/lean/tier-minutes.ts";
 import { VerifyInfraError } from "../src/lean/verify-types.ts";
 
 let exit = 0;
@@ -77,7 +78,8 @@ function assert(cond: boolean, msg: string): void {
     r.tierTimeoutMs !== 30 * 60_000,
     `(w) which is not the un-clamped budget (${String(r.tierTimeoutMs)})`,
   );
-  // No deadline and no CI row: there is no wall to clamp or to invent.
+  // No deadline and no CI row: there is no tier wall to clamp or to invent;
+  // the executor still has its independent per-process hang guard.
   const unbounded = await run({
     full: "true",
     clockMs: start,
@@ -89,8 +91,8 @@ function assert(cond: boolean, msg: string): void {
     ],
   });
   assert(
-    unbounded.tierTimeoutMs === undefined,
-    `(w) and with no cycle deadline or CI row the tier has no wall (${String(unbounded.tierTimeoutMs)})`,
+    unbounded.tierTimeoutMs === VERIFY_PROCESS_TIMEOUT_MS,
+    `(w) and with no cycle deadline or CI row the tier has only its process guard (${String(unbounded.tierTimeoutMs)})`,
   );
   assert(r.slept.length === 1, `(w) after one wait out (${JSON.stringify(r.slept)})`);
 }
@@ -161,8 +163,8 @@ function assert(cond: boolean, msg: string): void {
 {
   const unset = await run({ full: "true", tierTimeoutMs: null });
   assert(
-    unset.outcome?.kind === "green" && unset.tierTimeoutMs === undefined,
-    `(y) no CI row gives the full tier no timeout (${String(unset.tierTimeoutMs)})`,
+    unset.outcome?.kind === "green" && unset.tierTimeoutMs === VERIFY_PROCESS_TIMEOUT_MS,
+    `(y) no CI row gives the full tier no tier wall, only its process guard (${String(unset.tierTimeoutMs)})`,
   );
   const zero = await run({
     full: "true",
@@ -170,8 +172,8 @@ function assert(cond: boolean, msg: string): void {
     ciBudget: { turns: 0, tokens: 0, minutes: 0 },
   });
   assert(
-    zero.outcome?.kind === "green" && zero.tierTimeoutMs === undefined,
-    `(y) a zero row means no wall, not an immediate expiry (${String(zero.tierTimeoutMs)})`,
+    zero.outcome?.kind === "green" && zero.tierTimeoutMs === VERIFY_PROCESS_TIMEOUT_MS,
+    `(y) a zero row means no tier wall, not an immediate expiry (${String(zero.tierTimeoutMs)})`,
   );
   const named = await run({
     full: "true",

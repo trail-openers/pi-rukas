@@ -11,6 +11,7 @@ import { shq } from "../forge-commands.ts";
 import { namesPytest } from "../lean-caller-verify.ts";
 import { projectCommandEnv } from "../lean-project-env.ts";
 import { failureLines } from "../work-driver-verify-failures.ts";
+import { verifyProcessTimeoutMs } from "./tier-minutes.ts";
 import type { VerifyExec, VerifyRosterConfig } from "./verify-types.ts";
 
 const JUNIT_REPORT_FILE = ".lean-roster-report.xml";
@@ -288,10 +289,11 @@ async function runAndRead(
   exec: VerifyExec,
   opts: Parameters<typeof runProjectSuite>[1],
 ): Promise<SuiteRun> {
+  const processTimeoutMs = verifyProcessTimeoutMs(opts.timeoutMs);
   const ran = await exec(opts.bin, {
     argv: opts.args,
     cwd: opts.cwd,
-    timeout: opts.timeoutMs,
+    timeout: processTimeoutMs,
     maxBuffer: ROSTER_MAX_BUFFER,
     killGroup: true,
     env: projectCommandEnv(process.env, opts.cwd),

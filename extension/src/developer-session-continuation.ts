@@ -382,7 +382,8 @@ async function runContinuationChild(
   onReap(() => (groupRegistered ? reapProcessGroup(child) : Promise.resolve(true)));
   attachStdinErrorGuard(child.stdin, CONTINUATION_SOURCE_TAG);
   // ONE prompt, stdin held open, and the close done by the first `agent_end`. When a bound is
-  // supplied it stays the backstop; with no bound the child is ended only by its exit or error.
+  // supplied it stays the backstop; the shared one-shot silence poll remains the hang detector
+  // when no bound is armed.
   const settle = () => {
     let done = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -436,9 +437,9 @@ async function runContinuationChild(
     return { ok: false, reason: "spawn-failed", ...detailFields(run) };
   }
   if (run.timedOut) {
-    trace(
-      `${CONTINUATION_SOURCE_TAG}: the child hit its ${String(args.boundMs)}ms bound${oneShotFailureDetail(run)}`,
-    );
+    const cause =
+      run.inactivityKilled === true ? "silence supervision" : `${String(args.boundMs)}ms bound`;
+    trace(`${CONTINUATION_SOURCE_TAG}: the child hit its ${cause}${oneShotFailureDetail(run)}`);
     return { ok: false, reason: "timeout", ...detailFields(run) };
   }
   const text = continuationReplyText(run.rawStdout);
