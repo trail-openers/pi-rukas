@@ -492,7 +492,18 @@ export async function directProofReview(
   } finally {
     // Save the rows before any cleanup or formatting can throw. The engine merges this progress
     // into a thrown review's error outcome, and the state loader keeps it for later projections.
-    ctx.noteProgress?.(unprovenOutcomeField(state));
+    const progress = unprovenOutcomeField(state);
+    // Avoid an empty write on a clean review, but clear rows left by an earlier attempt.
+    const previous = ctx.steps.find((s) => s.key === ctx.stepKey)?.progress;
+    const fields = {
+      ...(progress.directUnproven !== undefined || previous?.directUnproven !== undefined
+        ? { directUnproven: progress.directUnproven ?? [] }
+        : {}),
+      ...(progress.directProven !== undefined || previous?.directProven !== undefined
+        ? { directProven: progress.directProven ?? [] }
+        : {}),
+    };
+    if (Object.keys(fields).length > 0) ctx.noteProgress?.(fields);
     tail();
     checkEnv?.dispose();
     closeScratch(scratch);

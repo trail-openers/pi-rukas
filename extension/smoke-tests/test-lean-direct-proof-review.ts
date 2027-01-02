@@ -13,6 +13,7 @@
  *  - `"0"` runs today's adversarial + six-lens review.
  */
 import { defaultConfig } from "../src/lean/config.ts";
+import type { Outcome } from "../src/lean/state.ts";
 import { e2eReviewHandler } from "./lib/lean-direct-e2e-review.ts";
 import {
   NEW_BEHAVIOUR_CHECK,
@@ -30,7 +31,12 @@ const invariants = (tag: string, r: ProofRow, o?: { moved?: boolean }) => holds(
 
 // (B1) clean: no findings → done, with the telemetry on the reason.
 {
-  const r = await direct(reviewer({}, "REVIEW: DONE"));
+  const progress: Partial<Outcome>[] = [];
+  const r = await direct(reviewer({}, "REVIEW: DONE"), {}, () => {}, (ctx) => {
+    ctx.noteProgress = (fields) => {
+      progress.push(fields);
+    };
+  });
   invariants("B1 clean", r);
   assert(
     r.outcome?.kind === "done",
@@ -41,6 +47,10 @@ const invariants = (tag: string, r: ProofRow, o?: { moved?: boolean }) => holds(
       r.outcome?.reason ?? "",
     ),
     `(B1) the reason carries the telemetry (${r.outcome?.reason})`,
+  );
+  assert(
+    progress.every((fields) => Object.keys(fields).length > 0),
+    `(B1) a clean review does not request an empty progress write (${JSON.stringify(progress)})`,
   );
   const brief = r.briefs[0];
   assert(
@@ -107,13 +117,29 @@ const invariants = (tag: string, r: ProofRow, o?: { moved?: boolean }) => holds(
 
 // (B3) an unreadable reply → error with a non-empty reason, never done.
 {
-  const r = await direct(reviewer({}, "I read the diff and it looks fine."));
+  const writes: Partial<Outcome>[] = [];
+  const oldRow = { severity: "LOW" as const, claim: "old", check: "old.sh", why: "passed" };
+  const r = await direct(reviewer({}, "I read the diff and it looks fine."), {}, () => {}, (ctx) => {
+    ctx.steps.push({
+      key: ctx.stepKey,
+      state: "review",
+      startedAt: 1,
+      progress: { directUnproven: [oldRow] },
+    });
+    ctx.noteProgress = (fields) => {
+      writes.push(fields);
+    };
+  });
   invariants("B3 unreadable", r);
   assert(
     r.outcome?.kind === "error" &&
       /review incomplete/.test(r.outcome?.reason ?? "") &&
       /selfReview=true/.test(r.outcome?.reason ?? ""),
     `(B3) an unreadable reply is incomplete with a reason (${r.outcome?.kind}: ${r.outcome?.reason})`,
+  );
+  assert(
+    writes.at(-1)?.directUnproven?.length === 0,
+    `(B3) a clean retry clears an earlier disclosure (${JSON.stringify(writes)})`,
   );
 }
 

@@ -48,7 +48,7 @@ import { redactClip } from "../decision-log.ts";
 import { NEEDS_DECISION, decisionQuestions } from "../lean-derive-reply.ts";
 import { unprovenDisclosureFromLog } from "../lean-direct-unproven-log.ts";
 import { publicUnprovenWords } from "../lean-direct-unproven.ts";
-import { eachText } from "../lean-public-words.ts";
+import { eachText, publicWords } from "../lean-public-words.ts";
 import { specifyBranch } from "../lean/specify-tree.ts";
 import { type LeanRun, type Outcome, type Step, newestDecided } from "../lean/state.ts";
 import { leanUsage } from "../lean/usage-sum.ts";
@@ -320,7 +320,13 @@ export function leanIssueResult(raw: LeanRun, code: number, repoRoot?: string): 
   // Path normalisation happens here, after the row renderer's own checks. Judge the bytes that
   // the host will actually receive, and fail closed if either normalization or checking throws.
   const publicDisclosure = disclosure === "" ? "" : publicUnprovenWords(disclosure, repoRoot);
-  const run = eachText(raw, (text) => publicUnprovenWords(text, repoRoot));
+  // Only disclosure-bearing text needs the extra public-text check; other fields keep the
+  // original normalization path, so a clean run does not pay for it.
+  const run = eachText(raw, (text) =>
+    text.includes("NOT PROVEN") || text.includes("Unproven review findings")
+      ? publicUnprovenWords(text, repoRoot)
+      : publicWords(text, repoRoot),
+  );
   const steps = run.steps;
   const prUrl = prUrlOf(steps);
   const status = leanStatus(run, code);
