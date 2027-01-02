@@ -77,9 +77,7 @@ export function makeRunPhase(opts: RunPhaseOpts): RunPhase {
     orchestratorJobId,
     processGroup,
     workCycleTrust,
-    childBoundMs: budgetChildBoundMs,
     stallWindowMinutes: budgetStallWindowMinutes,
-    childBoundGraceMs: budgetChildBoundGraceMs,
     budgetSignal,
     onProgress: onBudgetProgress,
   } = opts;
@@ -154,6 +152,8 @@ export function makeRunPhase(opts: RunPhaseOpts): RunPhase {
       // observable in the lifecycle. The bound clamps to the cycle deadline
       // inside `armChildBound`, as every sibling bound does.
       const reviewer = isReviewerRole(role);
+      const budgetChildBoundMs = reviewer ? opts.childBoundMs : undefined;
+      const budgetChildBoundGraceMs = reviewer ? opts.childBoundGraceMs : undefined;
       if (reviewer && budgetAlreadyFired) {
         // The shape `spawn.ts` leaves on a child the caller's clock ended: no
         // output, no exit (nothing ran), and the cause the step's budget reader

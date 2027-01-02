@@ -49,6 +49,7 @@ import {
   VERDICT_REASK_SOURCE_TAG,
 } from "./adversarial-verdict-reask-constants.ts";
 import { gateIntegrityFields } from "./gate-integrity.ts";
+import { leanStepDeadlineBoundEnabled } from "./lean-step-deadline-bound-switch.ts";
 import { emitSteered } from "./lifecycle-events.ts";
 import { type OneShotFailureFields, oneShotFailureDetail } from "./rpc-oneshot-child.ts";
 import { trace } from "./trace.ts";
@@ -144,6 +145,8 @@ async function reaskAdversarialVerdict(args: {
   const transcriptPath = args.transcriptPath;
   if (transcriptPath === undefined || transcriptPath === "") return undefined;
   const reask = args.reask ?? spawnVerdictReaskChild;
+  // The off switch must not evaluate the deadline arm or its warnings.
+  const deadlineKillMs = leanStepDeadlineBoundEnabled() ? args.deadlineKillMs : undefined;
   const start = Date.now();
   // The seam is an injected function, and a promise that REJECTS is a failure like
   // any other: this is the one call site, and an exception here would propagate
@@ -158,7 +161,7 @@ async function reaskAdversarialVerdict(args: {
     ...(args.cwd === undefined ? {} : { cwd: args.cwd }),
     boundMs: Math.max(
       0,
-      Math.min(VERDICT_REASK_BOUND_MS, args.deadlineKillMs?.() ?? VERDICT_REASK_BOUND_MS),
+      Math.min(VERDICT_REASK_BOUND_MS, deadlineKillMs?.() ?? VERDICT_REASK_BOUND_MS),
     ),
     prompt: VERDICT_REASK_PROMPT,
   })

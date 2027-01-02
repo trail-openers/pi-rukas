@@ -12,6 +12,7 @@ import { withLensModelSlot } from "./lens-model-slots.ts";
 import { carriedSummary, noReviewSummary } from "./lens-review-auto-delta.ts";
 import { resolveLensReviewBranch } from "./lens-review-branch-resolve.ts";
 import { diffBaseOf } from "./lens-review-changed-ranges.ts";
+import { lensReviewChildOpts } from "./lens-review-child-opts.ts";
 import { runLensChild } from "./lens-review-child.ts";
 import {
   type AutoDeltaInfo,
@@ -161,8 +162,7 @@ export async function runLensReview(opts: {
 }): Promise<LensReviewSummary> {
   // One review-tree binding; ledgerCwd only relocates state.
   const cwd = opts.cwd ?? process.cwd();
-  const { callerCwd, ...reviewOpts } = opts;
-  const childCwd = "callerCwd" in opts ? callerCwd : opts.cwd;
+  const childCwd = "callerCwd" in opts ? opts.callerCwd : opts.cwd;
   const stateCwd = opts.ledgerCwd ?? cwd;
   const runId = makeRunId();
   const skillsDir = piSkillsDir();
@@ -177,7 +177,7 @@ export async function runLensReview(opts: {
   // not-posted note is derived from the same resolution outcome. Computed
   // here — synchronously before the fan-out — so the note can never lie
   // about a fire-and-forget write's outcome.
-  const { branch: branchResolved } = await resolveLensReviewBranch({ ...opts, cwd });
+  const { branch: branchResolved } = await resolveLensReviewBranch(opts);
   // #873 — the roster is data: the INSTALLED skills dir's `code-review-*`
   // SKILL.md files (precedence in frontmatter), PLUS a blocked entry for
   // every expected lens (the BUNDLED skill/ dir) that is absent from the
@@ -392,8 +392,7 @@ export async function runLensReview(opts: {
             skillsDir,
             context,
             roster,
-            opts: {
-              ...reviewOpts,
+            opts: lensReviewChildOpts(opts, {
               // A synthesized cwd must not opt default reviews into isolation.
               cwd: childCwd,
               sessionRepoRoot: opts.sessionRepoRoot,
@@ -412,7 +411,7 @@ export async function runLensReview(opts: {
                 ? { diffRange: { base: resolved.base, head: resolved.head } }
                 : {}),
               ...(fullContext === "" ? {} : { fullContext }),
-            },
+            }),
             bumpBatch,
             ...(opts.pi ? { pi: opts.pi } : {}),
           }),
