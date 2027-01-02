@@ -6,6 +6,7 @@
 import { preChildReads } from "./lean-direct-adopt-gate.ts";
 import type { ProofFacts } from "./lean-direct-certificate-read.ts";
 import type { DirectVerifyRecord } from "./lean-direct-fields.ts";
+import { earlierBlocking } from "./lean-direct-proof-recheck.ts";
 import {
   DIRECT_REVIEW_SKIP_LAND_ENV,
   type DirectReviewSkipLanding,
@@ -61,6 +62,22 @@ export async function prepareProofReview(
       };
   }
   if (skipped !== undefined) {
+    // A skip cannot re-run an earlier repair check. Keep those proven rows as held rather than
+    // forgetting them: the certificate must still withhold the head for finding-remaining.
+    facts.judged = earlierBlocking(ctx.steps).map((row) => ({
+      finding: {
+        severity: row.severity,
+        claim: row.claim,
+        check: row.check,
+        command: row.command,
+        checkText: row.checkText,
+      },
+      verdict: {
+        proven: true,
+        ...(row.regression === undefined ? {} : { regression: row.regression }),
+        why: "not re-checked: the proof review was switched off",
+      },
+    }));
     facts.directReviewSwitchedOff = skipped;
     if (recorded === undefined)
       ctx.noteProgress?.({
