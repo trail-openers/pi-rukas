@@ -38,7 +38,7 @@ export function forgeChecks(deps: ForgeChecksDeps) {
       if (forge === "github") {
         const cmd = cmds.prChecksCmd(forge, number);
         return run(cmd, (stdout) => {
-          const parsed = JSON.parse(stdout || "[]");
+          const parsed = JSON.parse(stdout);
           if (!Array.isArray(parsed)) throw new Error("forge: checks not an array");
           return mapGhChecks(parsed);
         }).catch(async (err: unknown) => {
@@ -54,7 +54,7 @@ export function forgeChecks(deps: ForgeChecksDeps) {
       const pipelines = await run(
         `glab api /projects/:id/merge_requests/${number}/pipelines`,
         (s) => {
-          const parsed = JSON.parse(s || "[]");
+          const parsed = JSON.parse(s);
           if (!Array.isArray(parsed)) throw new Error("forge: pipelines not an array");
           return parsed as Record<string, unknown>[];
         },
