@@ -62,6 +62,18 @@ export function clipUtf8(
   return { text: buf.subarray(0, end).toString("utf8"), truncated: true };
 }
 
+/** Redact with the whole input visible before clipping, while retaining the original clip fact. */
+function redactedClip(
+  text: string | Buffer,
+  max: number,
+  from: "head" | "tail",
+): { text: string; truncated: boolean } {
+  const original = clipUtf8(text, max, from);
+  const clean = redactSecrets(typeof text === "string" ? text : text.toString("utf8")).text;
+  const clipped = clipUtf8(clean, max, from);
+  return { text: clipped.text, truncated: original.truncated || clipped.truncated };
+}
+
 /** One run's record from what the driver saw. */
 export function runRecord(run: {
   code: number | null;
@@ -69,7 +81,7 @@ export function runRecord(run: {
   ms: number;
   output: string;
 }): ProofRunRecord {
-  const tail = clipUtf8(run.output, RUN_TAIL_MAX, "tail");
+  const tail = redactedClip(run.output, RUN_TAIL_MAX, "tail");
   return {
     exit: run.code,
     killed: run.timedOut,
@@ -194,7 +206,7 @@ export function proofRecordLines(i: ProofRecordInput): string[] {
 function findingLine(i: ProofRecordInput, f: ProofFinding): string {
   const verdict = i.judged.find((j) => j.finding === f)?.verdict;
   const bytes = i.checks.get(f.check);
-  const text = bytes === undefined ? undefined : clipUtf8(bytes, CHECK_TEXT_MAX, "head");
+  const text = bytes === undefined ? undefined : redactedClip(bytes, CHECK_TEXT_MAX, "head");
   // The finding, command, check text and run tails are all reviewer- or tool-controlled. Redact the
   // completed JSON row so no field can bypass the display-row redaction on the durable record.
   return redactSecrets(

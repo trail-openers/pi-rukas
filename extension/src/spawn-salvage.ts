@@ -39,22 +39,26 @@ function identity(message: PiMessage): string {
 export function createProofSalvage(): ProofSalvage {
   const parts: string[] = [];
   let retainedBytes = 0;
-  let full = false;
+  let inputTruncated = false;
+  let retentionFull = false;
   const live = new Set<string>();
   const retired = new Set<string>();
   let fallback = "";
 
   const retain = (message: PiMessage): void => {
-    if (full) return;
+    if (retentionFull && retainedBytes >= PROOF_SALVAGE_MAX) return;
     for (const block of message.content ?? []) {
       if (block.type !== "text" || typeof block.text !== "string") continue;
+      // An input window can be clipped without exhausting the retention capacity. Keep reading
+      // later turns while there is room, and skip only the individual lines that do not fit.
+      if (block.text.length > PROOF_SALVAGE_MAX) inputTruncated = true;
       const lines = proofSalvageLines(block.text).map((line) => redactSecrets(line).text);
       if (lines.length > 0) {
         for (const line of lines) {
           const extra = line.length + (parts.length === 0 ? 0 : 1);
           if (retainedBytes + extra > PROOF_SALVAGE_MAX) {
-            full = true;
-            break;
+            retentionFull = true;
+            continue;
           }
           parts.push(line);
           retainedBytes += extra;
@@ -63,8 +67,7 @@ export function createProofSalvage(): ProofSalvage {
         const last = redactSecrets(proofSalvageText(block.text)).text;
         if (last !== "") fallback = last;
       }
-      if (lines.length > 0 && block.text.length > PROOF_SALVAGE_MAX) full = true;
-      if (full) return;
+      if (retentionFull && retainedBytes >= PROOF_SALVAGE_MAX) return;
     }
   };
 
@@ -97,6 +100,6 @@ export function createProofSalvage(): ProofSalvage {
       }
     },
     text: () => (parts.length > 0 ? parts.join("\n") : fallback),
-    truncated: () => full,
+    truncated: () => inputTruncated || retentionFull,
   };
 }

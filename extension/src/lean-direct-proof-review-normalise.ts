@@ -230,10 +230,15 @@ function* replyLines(text: string): Generator<string> {
 function salvageWindow(text: string): string {
   if (text.length <= PROOF_SALVAGE_MAX) return text;
   const half = Math.floor((PROOF_SALVAGE_MAX - 1) / 2);
-  const head = text.slice(0, half).split("\n");
-  const tail = text.slice(-half).split("\n");
-  const completeHead = head.length > 1 ? head.slice(0, -1).join("\n") : "";
-  const completeTail = tail.length > 1 ? tail.slice(1).join("\n") : "";
+  const headEnd = text.slice(0, half);
+  const headLines = headEnd.split("\n");
+  if (headEnd.endsWith("\n")) headLines.pop();
+  else if (text[half] !== "\n") headLines.pop();
+  const completeHead = headLines.join("\n");
+  const tailStart = text.length - half;
+  const tailLines = text.slice(tailStart).split("\n");
+  if (tailStart > 0 && text[tailStart - 1] !== "\n") tailLines.shift();
+  const completeTail = tailLines.join("\n");
   return [completeHead, completeTail].filter((part) => part !== "").join("\n");
 }
 
@@ -261,7 +266,9 @@ export function proofSalvageLines(text: string): string[] {
 /** A reply for the bound-end reader, with one bounded fallback when nothing was filed. */
 export function proofSalvageText(text: string): string {
   const { lines, last, evidence } = collectSalvage(text);
-  return evidence ? lines.join("\n") : (last || text.slice(-1000)).slice(0, 1000);
+  // `last` comes only from complete lines in the bounded window. Never slice the raw tail:
+  // a mid-line fragment can otherwise become a grammar-valid finding.
+  return evidence ? lines.join("\n") : last.slice(0, 1000);
 }
 
 /**

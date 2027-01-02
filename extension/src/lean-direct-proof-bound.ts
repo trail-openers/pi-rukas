@@ -25,6 +25,7 @@ import { neutraliseEvidence } from "./comment-evidence.ts";
 import { budgetSentence } from "./lean/step-budget.ts";
 import type { BudgetFired } from "./lean/step-budget.ts";
 import { REPEAT_BOUND_NAME } from "./review-repeat-detector.ts";
+import { redactSecrets } from "./secret-patterns.ts";
 import type { DispatchResult } from "./types.ts";
 
 /** How much of the child's last message the record carries. Display text for the
@@ -64,7 +65,9 @@ export function boundClause(result: DispatchResult, includePace = true): string 
   if (b.unchangedTurns !== undefined) parts.push(`unchangedTurns=${String(b.unchangedTurns)}`);
   const said = b.lastMessage?.trim();
   if (said !== undefined && said !== "")
-    parts.push(`said="${neutraliseEvidence(said.slice(0, BOUND_LAST_MESSAGE_MAX))}"`);
+    parts.push(
+      `said="${neutraliseEvidence(redactSecrets(said).text.slice(0, BOUND_LAST_MESSAGE_MAX))}"`,
+    );
   return parts.join(" ");
 }
 

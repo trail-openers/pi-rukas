@@ -8,6 +8,7 @@ import { proofFindingRowRecord } from "./lean-direct-proof-review-checks.ts";
 import { prReadBackReady } from "./lean-pr-read-back.ts";
 import { ticketReviewDisclosure } from "./lean-ticket-review.ts";
 import { type Step, newestDecided } from "./lean/state.ts";
+import { redactSecrets } from "./secret-patterns.ts";
 /**
  * lean-direct-review-switch — the ONE reader of the switch that lets `review` judge a delivered
  * direct head.
@@ -143,7 +144,7 @@ export function directReviewCause(
     return steps.some((s) => s.state === "ci" && s.outcome !== undefined)
       ? undefined
       : "review approved the direct head and its PR is marked ready; the run stopped before `ci` judged it";
-  const reason = review?.outcome?.reason ?? "";
+  const reason = redactSecrets(review?.outcome?.reason ?? "").text;
   const withheld = review?.outcome?.directCertificate?.causes ?? [];
   const ticket = newestDecided([...steps], "direct")?.outcome?.ticketReview;
   const ticketNote = ticket === undefined ? "" : ticketReviewDisclosure(ticket);
@@ -153,7 +154,7 @@ export function directReviewCause(
   const noRepairSuffix = noRepair === undefined ? "" : `; ${noRepair}`;
   const rows = review?.outcome?.directSalvage ?? [];
   const allRows = directFindingRows(steps);
-  const stopText = review?.outcome?.message ?? reason;
+  const stopText = redactSecrets(review?.outcome?.message ?? reason).text;
   const budgetStop = kind === "error" && (BUDGET_STOP.test(reason) || BUDGET_STOP.test(stopText));
   if (
     withheld.length > 0 &&
@@ -187,7 +188,7 @@ export function directReviewCause(
       return `${stopText}${windowNote}; salvaged finding${rows.length === 1 ? "" : "s"}: ${errorSalvageList(rows, total)}${ticketSuffix}`;
     }
   }
-  if (budgetStop) return review?.outcome?.reason ?? stopText;
+  if (budgetStop) return reason === "" ? stopText : reason;
   if (kind === "done")
     return `${movedOf(steps, onOrigin) === undefined ? "review approved the direct head; it" : "review ended done; the shipped head"}${ticketSuffix} stays a draft because ${directUnverifiedReason(steps, onOrigin)}`;
   return undefined;
