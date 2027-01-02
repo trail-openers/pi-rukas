@@ -11,6 +11,7 @@ import { execp } from "../exec.ts";
  */
 import { readyFromLog, readyLines } from "../lean-direct-attempts-ready.ts";
 import { directFindingRows, directReviewCause } from "../lean-direct-review-switch.ts";
+import { unprovenDisclosureFromLog } from "../lean-direct-unproven-log.ts";
 import {
   directFellCause,
   directFellReason,
@@ -125,10 +126,13 @@ export function handbackBody(
     heads?: Heads;
     /** Individually clipped rows to render beside, rather than inside, the bounded reason. */
     findingRows?: readonly string[];
+    /** The review rows whose proof checks did not count, rendered in full. */
+    steps?: readonly Step[];
   },
 ): string {
   // The rows are already bounded individually; this fence must not clip the list as a whole.
   const findingText = opts.findingRows?.join("\n") ?? "";
+  const unproven = unprovenDisclosureFromLog(opts.steps ?? []);
   return [
     `work-lean: issue #${issue} is handed back — this is still needed:`,
     "",
@@ -138,6 +142,7 @@ export function handbackBody(
     ...(headLines(opts.heads) ?? []),
     ...branchLine(opts.branch),
     recordedPrLine(opts.pr),
+    ...(unproven === "" ? [] : ["", unproven]),
   ].join("\n");
 }
 
@@ -235,6 +240,7 @@ export async function handbackOutcome(
       needed,
       branch: ctx.run.branch,
       pr: await recorded,
+      steps: ctx.steps,
       ...(render ? { heads: facts } : {}),
       ...(separateFindings ? { findingRows } : {}),
     });

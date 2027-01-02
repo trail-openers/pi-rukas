@@ -86,6 +86,7 @@ export function fillStoppedState(
 ): void {
   state.normalised.push(...kept.normalised);
   state.stated = kept.stated;
+  state.disclosureFindings = kept.disclosureFindings;
   state.laid = kept.laid;
   state.judged = kept.judged;
   state.total = kept.total;

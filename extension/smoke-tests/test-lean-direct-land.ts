@@ -193,7 +193,12 @@ const quality: [string, Case, string, string?][] = [
     },
     "roster-land-rule",
   ],
-  ["(1) direct gate red", { onCtx: gated({ verdict: "red", reason: "red" }) }, "gate-red", "direct"],
+  [
+    "(1) direct gate red",
+    { onCtx: gated({ verdict: "red", reason: "red" }) },
+    "gate-red",
+    "direct",
+  ],
   [
     "(2) proven regression",
     { checks: A, findings: A_FINDING, fix: false },
@@ -224,10 +229,56 @@ for (const [name, c, cause, route = "handback"] of quality) {
     r.listed[0]?.includes("HIGH unproven") === true,
     `(L2b) an unproven HIGH: the PR lists it (${r.listed.join()})`,
   );
+  assert(
+    r.listed[0]?.includes("not an established fault") === true &&
+      r.listed[0]?.includes("a is 2") === true,
+    `(L2b) an unproven HIGH: the PR says it is not proven and keeps the whole claim (${r.listed.join()})`,
+  );
+  const review = r.steps.find((s) => s.state === "review")?.outcome;
+  assert(
+    review?.directUnproven?.[0]?.claim === "a is 2" &&
+      review?.directUnproven?.[0]?.why.includes("passed") === true,
+    `(L2b) an unproven HIGH: the review keeps the durable disclosure row (${JSON.stringify(review?.directUnproven)})`,
+  );
   assert(r.routed === "ci", `(L2b) an unproven HIGH: review routes to ci (${String(r.routed)})`);
   assert(
     mergedCertified(r),
     `(L2b) an unproven HIGH: the certified head is merged (${JSON.stringify(r.outcome)})`,
+  );
+}
+
+// The ready comment also retains an earlier review's unproven row.
+{
+  const earlier = {
+    key: "7:review:9",
+    state: "review",
+    startedAt: 1,
+    endedAt: 2,
+    outcome: {
+      kind: "done",
+      directUnproven: [
+        {
+          severity: "LOW",
+          claim: "earlier unproven claim",
+          check: "proof-checks/old.sh",
+          why: "the old check passed",
+        },
+      ],
+    },
+  } as Step;
+  const r = await drive({
+    checks: G,
+    findings: G_FINDING.replace("LOW", "HIGH"),
+    onCtx: (ctx) => {
+      ctx.steps.push(earlier);
+      gated()(ctx);
+    },
+  });
+  assert(
+    r.listed[0]?.includes("earlier unproven claim") === true &&
+      r.listed[0]?.includes("a is 2") === true &&
+      r.listed[0]?.includes("NOT PROVEN") === true,
+    `(L2b) the PR-ready comment retains earlier and current unproven rows (${r.listed.join()})`,
   );
 }
 
@@ -246,7 +297,10 @@ for (const [name, c, cause, route = "handback"] of quality) {
       roster: { total: 3, failed: 0, baseVersionRed: 1, editedFiles: ["t_test.sh"] },
     }),
   });
-  assert(!earned(red), "(E) a weakened edited test whose base version is red does not earn the merge");
+  assert(
+    !earned(red),
+    "(E) a weakened edited test whose base version is red does not earn the merge",
+  );
   const beside = await drive({
     onCtx: gated({
       roster: { total: 3, failed: 1, baseVersionRed: 0, editedFiles: ["t_test.sh"] },

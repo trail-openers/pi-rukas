@@ -7,6 +7,7 @@ import {
   ticketReviewProblem,
 } from "../lean-direct-fields.ts";
 import { directTakenBackProblem } from "../lean-direct-taken-back.ts";
+import { directUnprovenProblem } from "../lean-direct-unproven.ts";
 import { prReadBackProblem } from "../lean-pr-read-back.ts";
 import { REFUSAL_RULES } from "../lean-refusal-fields.ts";
 import { UNPREPARED_RULES } from "../lean-unprepared.ts";
@@ -40,6 +41,7 @@ export const RECORD_RULES: Readonly<Record<string, RecordRule>> = {
   proofBlocking: proofBlockingProblem,
   directFellCause: directFellCauseProblem,
   directTakenBack: directTakenBackProblem,
+  directUnproven: directUnprovenProblem,
   attempts: attemptsProblem,
   prReadBack: prReadBackProblem,
   projectRoster: projectRosterProblem,

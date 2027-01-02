@@ -89,6 +89,7 @@ import {
 } from "./lean-direct-proof-review-tree.ts";
 import { holds, weighFindings } from "./lean-direct-proof-weigh.ts";
 import { isAdoptedRun, isDirectOnlyRun } from "./lean-direct-review-switch.ts";
+import { unprovenOutcomeField } from "./lean-direct-unproven.ts";
 import { leanChildOpts } from "./lean/child-opts.ts";
 import type { HandlerCtx } from "./lean/engine.ts";
 import type { ReviewDeps } from "./lean/review-args.ts";
@@ -489,6 +490,9 @@ export async function directProofReview(
       ...cost(),
     };
   } finally {
+    // Save the rows before any cleanup or formatting can throw. The engine merges this progress
+    // into a thrown review's error outcome, and the state loader keeps it for later projections.
+    ctx.noteProgress?.(unprovenOutcomeField(state));
     tail();
     checkEnv?.dispose();
     closeScratch(scratch);

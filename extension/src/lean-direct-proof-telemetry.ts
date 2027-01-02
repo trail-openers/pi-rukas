@@ -18,6 +18,9 @@
 import { neutraliseEvidence } from "./comment-evidence.ts";
 import { inert } from "./lean-derive-inert.ts";
 import type { ProofFinding, ProofVerdict } from "./lean-direct-proof-review-checks.ts";
+import { publicUnprovenRow } from "./lean-direct-unproven.ts";
+import { WITHHELD } from "./lean-public-words.ts";
+import { publicTextRefusal } from "./public-hygiene-text.ts";
 
 /** How much of the findings' disclosure one reason line carries. */
 const DISCLOSURE_MAX = 1500;
@@ -69,15 +72,34 @@ export function findingRows(judged: readonly Judged[]): string[] {
  *  on a public page, so each is made {@link inert}: secrets, markup, markers and mentions. */
 export function findingsComment(judged: readonly Judged[]): string {
   if (judged.length === 0) return "";
-  const rows = judged.map((j) => `- ${inert(findingRow(j))}`);
-  return ["The review found these. None of them holds the change.", "", ...rows].join("\n");
+  const rows = judged.map((j) => {
+    if (j.verdict.proven) return `- ${inert(findingRow(j))}`;
+    return `- ${publicUnprovenRow({
+      severity: j.finding.severity,
+      claim: j.finding.claim,
+      check: j.finding.check,
+      why: j.verdict.why,
+    })}`;
+  });
+  const heading = judged.some((j) => !j.verdict.proven)
+    ? "The review found these. Unproven findings are NOT PROVEN, not established faults. None of them holds the change."
+    : "The review found these. None of them holds the change.";
+  return [heading, "", ...rows].join("\n");
 }
 
 /** The per-finding disclosure under the counts, clipped per row so one long claim cannot
  *  push the rest off the line. */
 export function disclosure(judged: readonly Judged[]): string {
   if (judged.length === 0) return "";
-  const rows = findingRows(judged);
+  const rows = judged.map((j) => {
+    const row = findingRow(j);
+    if (j.verdict.proven) return row;
+    try {
+      return publicTextRefusal("unproven review finding", row) === undefined ? row : WITHHELD;
+    } catch {
+      return WITHHELD;
+    }
+  });
   // Each row is neutralised (and clipped) on its own, so one long claim cannot push the rest off.
   return `; DISCLOSED: ${rows.map(neutraliseEvidence).join(" / ").slice(0, DISCLOSURE_MAX)}`;
 }

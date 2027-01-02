@@ -53,6 +53,10 @@
  */
 
 import { redactClip } from "../decision-log.ts";
+import {
+  unprovenDisclosureFromLog,
+  withoutUnprovenDisclosure,
+} from "../lean-direct-unproven-log.ts";
 import { type Outcome, type Step, newestDecided } from "../lean/state.ts";
 import type { LeanRun } from "../lean/state.ts";
 import { handoffMarker } from "../work-driver-handoff-channel.ts";
@@ -148,11 +152,22 @@ function reportedStep(steps: Step[]): Step | undefined {
   return newestDecided(steps, "handback") ?? newestDecided(steps, "decline");
 }
 
-export function leanHandoff(run: LeanRun, cap: HeadlessCap | undefined): HandoffResult | undefined {
+export function leanHandoff(
+  run: LeanRun,
+  cap: HeadlessCap | undefined,
+  disclosureOverride?: string,
+): HandoffResult | undefined {
   const reported = reportedStep(run.steps);
   const host = hostChannelStep(reported?.outcome);
   const reason = bodyText(reported?.outcome, host);
   if (reason === undefined) return undefined;
+  // A withheld report is withheld as a whole. Re-appending the review's rows here would
+  // publish text the report's public-text check refused through a second channel.
+  const disclosure =
+    reported?.outcome?.withheld !== undefined
+      ? ""
+      : (disclosureOverride ?? unprovenDisclosureFromLog(run.steps));
+  const reasonWithoutDisclosure = disclosure !== "" ? withoutUnprovenDisclosure(reason) : reason;
   const at = reported?.endedAt ?? reported?.startedAt ?? 0;
   const marker = handoffMarker(run.issue, cap);
   const posted = reported?.outcome?.posted === true;
@@ -190,7 +205,7 @@ export function leanHandoff(run: LeanRun, cap: HeadlessCap | undefined): Handoff
     // The text the forge took, redacted then clipped to the room the body has
     // left (`redactClip` scrubs BEFORE it clips, so a cut cannot leave a
     // fragment no pattern recognises).
-    body: `${marker}${BODY_GAP}${bounded(reason, clip)}`,
+    body: `${marker}${BODY_GAP}${bounded(reasonWithoutDisclosure, clip)}${disclosure === "" ? "" : `${BODY_GAP}${disclosure}`}`,
     // The host channel's delivery fields are a different answer to the same
     // question ("who has this report now"), so one spread per channel rather
     // than a forge event whose provenance is then overwritten.

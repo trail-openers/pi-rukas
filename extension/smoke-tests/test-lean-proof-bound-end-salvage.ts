@@ -104,6 +104,13 @@ const { assert, failures } = makeAssert();
     r.outcome?.proven === 0 && r.outcome?.unproven === N,
     `(S7) the remainder is counted, not dropped (${String(r.outcome?.proven)}/${String(r.outcome?.unproven)})`,
   );
+  assert(
+    r.outcome?.directUnproven?.length === N &&
+      Array.from({ length: N }, (_, i) => `claim number ${String(i)}`).every((claim) =>
+        r.outcome?.directUnproven?.some((row) => row.claim === claim),
+      ),
+    "(S7) the durable disclosure keeps every unproven finding, including those past the execution cap",
+  );
   // The KEPT rows specifically — the run path's own `disclosure()` also lists the findings, with a
   // different why, and is bounded by DISCLOSURE_MAX on its own.
   const kept = (reason.match(/unproven \(ended by the repeat bound\)/g) ?? []).length;
@@ -278,43 +285,41 @@ const { assert, failures } = makeAssert();
 
 // ── (S8) the other bounds keep their own clause: only the REPEAT bound steers before it ends, so
 // an `inactivity` or `token-budget` end says so plainly and carries NO "steered once, then ended".
+for (const bound of ["inactivity", "token-budget"] as const) {
+  const { r } = await seat(`${WANDER}\n${FINDING}`, {
+    bound,
+    turns: 9,
+    tokens: 200_000,
+    ...(bound === "inactivity" ? { budgetMs: 60_000 } : { budgetTokens: 100_000 }),
+  });
+  const reason = r.outcome?.reason ?? "";
+  // The `inactivity` end is on #2996's done list and the `token-budget` end is its refused member:
+  // both are still BOUND ENDS — the clause, the tokens and the absence of a steer are the facts here.
+  assert(
+    reason.includes(`bound=${bound}`) &&
+      (bound === "inactivity"
+        ? r.outcome?.kind === "done"
+        : r.outcome?.kind === "error" && /^review incomplete: /.test(r.outcome.message ?? "")),
+    `(S8) the ${bound} end is still a bound end (${reason.slice(0, 90)})`,
+  );
+  assert(
+    !/steered once/.test(reason),
+    `(S8) a ${bound} end claims no steer that never landed (${reason.slice(0, 140)})`,
+  );
+  assert(
+    bound === "inactivity" ? /boundMs=60000/.test(reason) : /boundTokens=100000/.test(reason),
+    `(S8) the ${bound} end keeps its own key=value tokens`,
+  );
+}
+// The repeat row keeps the clause — the mutant that drops it for EVERY bound goes red here.
 {
-  for (const bound of ["inactivity", "token-budget"] as const) {
-    const { r } = await seat(`${WANDER}\n${FINDING}`, {
-      bound,
-      turns: 9,
-      tokens: 200_000,
-      ...(bound === "inactivity" ? { budgetMs: 60_000 } : { budgetTokens: 100_000 }),
-    });
-    const reason = r.outcome?.reason ?? "";
-    // The `inactivity` end is on #2996's done list and the `token-budget` end is its refused member:
-    // both are still BOUND ENDS — the clause, the tokens and the absence of a steer are the facts here.
-    assert(
-      reason.includes(`bound=${bound}`) &&
-        (bound === "inactivity"
-          ? r.outcome?.kind === "done"
-          : r.outcome?.kind === "error" && /^review incomplete: /.test(r.outcome.message ?? "")),
-      `(S8) the ${bound} end is still a bound end (${reason.slice(0, 90)})`,
-    );
-    assert(
-      !/steered once/.test(reason),
-      `(S8) a ${bound} end claims no steer that never landed (${reason.slice(0, 140)})`,
-    );
-    assert(
-      bound === "inactivity" ? /boundMs=60000/.test(reason) : /boundTokens=100000/.test(reason),
-      `(S8) the ${bound} end keeps its own key=value tokens`,
-    );
-  }
-  // The repeat row keeps the clause — the mutant that drops it for EVERY bound goes red here.
-  {
-    const { r } = await seat(`${WANDER}\n${FINDING}`, BOUND);
-    assert(
-      (r.outcome?.reason ?? "").includes(
-        `ended by its ${REPEAT_BOUND_NAME} bound (steered once, then ended)`,
-      ),
-      "(S8) the repeat bound keeps its steered-then-ended clause",
-    );
-  }
+  const { r } = await seat(`${WANDER}\n${FINDING}`, BOUND);
+  assert(
+    (r.outcome?.reason ?? "").includes(
+      `ended by its ${REPEAT_BOUND_NAME} bound (steered once, then ended)`,
+    ),
+    "(S8) the repeat bound keeps its steered-then-ended clause",
+  );
 }
 
 void (null as unknown as DispatchResult);

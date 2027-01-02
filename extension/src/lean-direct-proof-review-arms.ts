@@ -32,6 +32,7 @@ import {
   telemetry,
 } from "./lean-direct-proof-telemetry.ts";
 import { holds } from "./lean-direct-proof-weigh.ts";
+import { unprovenOutcomeField } from "./lean-direct-unproven.ts";
 import type { ReviewDeps } from "./lean/review-args.ts";
 import { DISPATCHES_MAX_ROWS } from "./lean/state-dispatches.ts";
 import type { Outcome } from "./lean/state.ts";
@@ -52,8 +53,10 @@ export interface ProofReviewState {
   normalised: (ProofNormalised | undefined)[];
   /** The evidence the durable record is written from, and the reason's token naming it. */
   evidence: ProofEvidence;
-  /** The findings the record and the disclosure carry — the kept set, after the cap. */
+  /** The findings the proof record carries — the kept set, after the cap. */
   stated: ProofFinding[];
+  /** Findings past the salvage cap, kept only so the public disclosure does not lose them. */
+  disclosureFindings?: ProofFinding[];
   /** The first reply's findings, before a re-ask changed them; absent when there was no re-ask. */
   firstReply?: ProofFinding[];
   /** Check path -> contents, for the checks this review laid in the scratch tree. */
@@ -92,8 +95,8 @@ export interface ProofReviewArms {
   cost: () => Partial<Outcome>;
   /** The numeric clause every arm's reason carries (`findings=… proven=… selfReview=true`). */
   numbers: () => string;
-  /** The same counts as typed fields beside the reason. */
-  counts: () => Partial<Outcome>;
+  /** The numeric counts and durable unproven rows beside the reason. */
+  counts: (fallbackWhy?: string) => Partial<Outcome>;
 }
 
 export function proofReviewArms(
@@ -127,11 +130,12 @@ export function proofReviewArms(
     const note = normalisedNote(state.normalised);
     return `${state.reaskTag}${note.token}${persist()}${note.skipped}${claimedClause(state.claims)}${disclosure(state.judged)}`;
   };
-  const counts = (): Partial<Outcome> => {
+  const counts = (fallbackWhy?: string): Partial<Outcome> => {
     const rows = findingRows(state.judged.filter(holds)).map(proofFindingRowRecord);
     return {
       ...proofCounts(state.judged, state.total),
       ...(rows.length === 0 ? {} : { directFindings: rows }),
+      ...unprovenOutcomeField(state, fallbackWhy),
     };
   };
   return {
@@ -143,7 +147,7 @@ export function proofReviewArms(
       // #2943 AC4 — the counts ride the INCOMPLETE arm too: the field evidence that ticket is built
       // on is two reviews that hit the budget with `findings=0 proven=0`, and a host that can only
       // read the numbers off a green outcome cannot see them.
-      ...counts(),
+      ...counts(why),
       ...cost(),
     }),
     tail,

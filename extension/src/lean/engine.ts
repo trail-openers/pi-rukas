@@ -13,6 +13,7 @@ import { isFullCommitSha } from "../commit-sha.ts";
 import { EXIT } from "../headless/exit-code.ts";
 import { lowerCallerMerge } from "../lean-caller-merge.ts";
 import { startedCaller } from "../lean-caller-verify-args.ts";
+import { withUnprovenDisclosure } from "../lean-direct-unproven-log.ts";
 import { reportErroredReview } from "../lean-errored-review-report.ts";
 import { handlerErrorReason } from "../lean-handler-error-reason.ts";
 import { runWithSessionRepoRoot } from "../session-repo-root.ts";
@@ -172,7 +173,11 @@ function reportWriters(drive: Drive, opts: RunLeanOpts, now: () => number): Repo
 
 /** Stamp the terminal result and persist — the only place `result` is written. */
 function endRun(drive: Drive, run: LeanRun, state: LeanState, reason: string): LeanRun {
-  const done: LeanRun = { ...run, state, result: { code: exitCodeFor(state), reason } };
+  const done: LeanRun = {
+    ...run,
+    state,
+    result: { code: exitCodeFor(state), reason: withUnprovenDisclosure(reason, run.steps) },
+  };
   drive.save(done);
   return done;
 }

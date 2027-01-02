@@ -96,6 +96,13 @@ const invariants = (tag: string, r: ProofRow, o?: { moved?: boolean }) => holds(
       /CRITICAL unproven.*imagined bug/.test(reason),
     `(A) a HIGH red at base too and an unproven CRITICAL are disclosed; the HIGH blocks (${r.outcome?.kind}: ${reason})`,
   );
+  assert(
+    r.outcome?.directUnproven?.some(
+      (row) =>
+        row.severity === "CRITICAL" && row.claim === "imagined bug" && row.why.includes("passed"),
+    ) === true,
+    `(A) the unproven finding keeps its complete claim and verdict reason for later disclosures (${JSON.stringify(r.outcome?.directUnproven)})`,
+  );
 }
 
 // (B3) an unreadable reply → error with a non-empty reason, never done.
