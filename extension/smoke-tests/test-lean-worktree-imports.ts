@@ -20,6 +20,7 @@ import { makeAssert } from "./lib/lean-engine-fixtures.ts";
 
 const { assert, failures } = makeAssert();
 const root = mkdtempSync(path.join(tmpdir(), "lean-worktree-imports-"));
+const childTmp = mkdtempSync(path.join(tmpdir(), "lean-worktree-imports-child-"));
 const put = (file: string, text: string): void => {
   mkdirSync(path.dirname(file), { recursive: true });
   writeFileSync(file, text);
@@ -252,8 +253,6 @@ try {
       ready: Promise.resolve(),
     } as never;
     const fence = { root: srcHead, repo: srcHead, scratch: root };
-    const childTmp = path.join(root, "child-tmp");
-    mkdirSync(childTmp);
     const child = buildSpawnChildEnv(
       { role: "developer" },
       plan,
@@ -310,6 +309,7 @@ try {
   });
 } finally {
   rmSync(root, { recursive: true, force: true });
+  rmSync(childTmp, { recursive: true, force: true });
 }
 
 if (failures() > 0) {
