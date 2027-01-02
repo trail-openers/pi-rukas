@@ -114,27 +114,23 @@ const hintDocFiles = ["docs", "modules", "agents-base", "pi-prompts"].flatMap((d
 );
 
 const problems: string[] = [];
-const recoveryFiles = sourceFiles.filter((file) =>
-  path.basename(file).startsWith("work-driver-handoff-recovery"),
-);
-for (const file of recoveryFiles) {
-  const text = readFileSync(file, "utf8");
-  for (const [index, line] of text.split("\n").entries()) {
-    const where = `${path.relative(ROOT, file)}:${index + 1}`;
-    if (positionalApiVerb(line)) problems.push(`${where}: positional HTTP verb after glab api`);
-    if (/\bglab\s+issue\s+(?:comment|edit)\b/i.test(line))
-      problems.push(`${where}: nonexistent glab issue verb`);
-  }
-}
+let scannedApiCommands = 0;
 for (const file of sourceFiles) {
   const text = readFileSync(file, "utf8");
   for (const [index, line] of text.split("\n").entries()) {
+    if (/^\s*(?:\/\/|\*|\/\*|\*\/)/.test(line)) continue;
+    const where = `${path.relative(ROOT, file)}:${index + 1}`;
+    if (/\bglab\s+api\b/i.test(line)) scannedApiCommands++;
+    if (positionalApiVerb(line)) problems.push(`${where}: positional HTTP verb after glab api`);
+    if (/\bglab\s+issue\s+(?:comment|edit)\b/i.test(line))
+      problems.push(`${where}: nonexistent glab issue verb`);
     if (badInputLine(line))
-      problems.push(
-        `${path.relative(ROOT, file)}:${index + 1}: --input lacks a JSON body contract`,
-      );
+      problems.push(`${where}: --input lacks a JSON body contract`);
+    if (badBodyFileLine(line))
+      problems.push(`${where}: @file body lacks --field and a JSON content type`);
   }
 }
+assert(scannedApiCommands > 0, "the shipped-source scan includes glab api commands");
 for (const file of hintDocFiles) {
   const text = readFileSync(file, "utf8");
   for (const [index, line] of text.split("\n").entries()) {

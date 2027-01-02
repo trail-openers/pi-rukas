@@ -1,17 +1,14 @@
 #!/usr/bin/env bun
-/** GitLab lens disclosure: the canonical notes post and its explicit baseline arm. */
+/** GitLab lens disclosure: the canonical notes post and its failure semantics. */
 
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { glabLensDisclosureApiEnabled } from "../src/gl-lens-disclosure-switch.ts";
-import { HEADLESS_INPUTS } from "../src/headless/inputs.ts";
 import { postLensResidualDisclosure } from "../src/lens-review-residuals.ts";
 import type { LensReviewSummary } from "../src/lens-review.ts";
 import { lensResidualsMarker } from "../src/merge-guard-round-cap.ts";
 import { commandOf } from "./lib/argv-shell.ts";
 import { withEnv } from "./lib/env-scope.ts";
-import { LIVE_INPUTS } from "./lib/headless-live-inputs.ts";
 
 let exit = 0;
 function assert(cond: unknown, msg: string): void {
@@ -22,7 +19,6 @@ function assert(cond: unknown, msg: string): void {
   }
 }
 
-const SWITCH = "PI_ENSEMBLE_GLAB_LENS_DISCLOSURE_API";
 const summary: LensReviewSummary = {
   verdict: "ISSUES_FOUND",
   totalFindings: 1,
@@ -43,10 +39,7 @@ function repoDir(): string {
   return mkdtempSync(path.join(tmpdir(), "pi-lens-disclosure-gitlab-"));
 }
 
-async function disclose(
-  off: boolean,
-  failPost = false,
-): Promise<{
+async function disclose(failPost = false): Promise<{
   note: string;
   calls: string[];
   body: string;
@@ -95,7 +88,6 @@ async function disclose(
       {
         PI_ENSEMBLE_FORGE: "gitlab",
         PI_ENSEMBLE_PUBLIC_HYGIENE: "0",
-        [SWITCH]: off ? "0" : undefined,
       },
       () =>
         postLensResidualDisclosure({
@@ -115,7 +107,7 @@ async function disclose(
 
 // The default is the forge layer's JSON notes POST, with the body read from its file.
 {
-  const result = await disclose(false);
+  const result = await disclose();
   try {
     const post = result.calls.find((c) => c.includes("glab api --method POST"));
     assert(result.note === "", `the default disclosure succeeds (${result.note})`);
@@ -153,46 +145,9 @@ async function disclose(
   }
 }
 
-// The compatibility arm is byte-pinned to the old shell command, only when explicitly requested.
-{
-  const result = await disclose(true);
-  try {
-    const post = result.calls.find((c) => c.includes("glab mr note 12"));
-    assert(result.note === "", `the explicit baseline arm reaches the stub (${result.note})`);
-    const file = /--body-file ("[^"]+")/.exec(post ?? "")?.[1];
-    assert(
-      file !== undefined && post === `glab mr note 12 --body-file ${file}`,
-      "the off arm retains the old shell command byte for byte",
-    );
-    assert(
-      !result.calls.some((c) => c.includes("glab api --method POST")),
-      "the off arm does not fall back to the API post",
-    );
-  } finally {
-    rmSync(result.dir, { recursive: true, force: true });
-  }
-}
-
-// A refused post keeps the existing fail-closed result and never retries another transport.
-{
-  const result = await disclose(true, true);
-  try {
-    assert(
-      result.note.includes("disclosure FAILED"),
-      "a refused baseline post returns the disclosure failure",
-    );
-    assert(
-      !result.calls.some((c) => c.includes("glab api --method POST")),
-      "a refused baseline post has no API fallback",
-    );
-  } finally {
-    rmSync(result.dir, { recursive: true, force: true });
-  }
-}
-
 // The default arm has the same fail-closed result and never falls back to mr note.
 {
-  const result = await disclose(false, true);
+  const result = await disclose(true);
   try {
     assert(
       result.note.includes("disclosure FAILED"),
@@ -209,44 +164,6 @@ async function disclose(
   } finally {
     rmSync(result.dir, { recursive: true, force: true });
   }
-}
-
-// The reader is call-time and only the literal zero turns it off.
-for (const [value, expected] of [
-  [undefined, true],
-  ["0", false],
-  ["1", true],
-  ["false", true],
-  ["", true],
-] as const) {
-  await withEnv({ [SWITCH]: value }, async () => {
-    assert(
-      glabLensDisclosureApiEnabled() === expected,
-      `the switch reader answers ${expected} for ${String(value)}`,
-    );
-  });
-}
-
-// The switch is registered on every public input surface.
-{
-  assert(
-    HEADLESS_INPUTS.filter((entry) => entry.name === SWITCH && entry.default === true).length === 1,
-    "HEADLESS_INPUTS lists the lens disclosure switch once with default on",
-  );
-  assert(
-    LIVE_INPUTS.some(([name]) => name === SWITCH),
-    "LIVE_INPUTS lists the lens disclosure reader",
-  );
-  const docs = readFileSync(
-    path.resolve(import.meta.dirname, "..", "..", "docs", "configuration.md"),
-    "utf8",
-  );
-  assert(
-    docs.includes(SWITCH) &&
-      docs.includes('--field "body=@<file>"') &&
-      docs.includes("glab mr note <iid> --body-file <file>"),
-    "docs/configuration.md names the switch and both disclosure arms",
-  );
 }
 
 console.log(

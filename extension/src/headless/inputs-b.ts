@@ -136,11 +136,6 @@ export const HEADLESS_INPUTS_B: readonly HostInput[] = [
   // gl-issue-create-switch.ts; the flags themselves are judged against
   // `glab issue create --help` by smoke-tests/test-glab-flags.ts.
   flag("GLAB_ISSUE_CREATE", true),
-  // GitLab lens residual disclosures use the forge's MR-notes API by default.
-  // "0" restores the former `glab mr note --body-file` shell command only as
-  // a comparison baseline; the reader is glabLensDisclosureApiEnabled in
-  // gl-lens-disclosure-switch.ts.
-  flag("GLAB_LENS_DISCLOSURE_API", true),
   // The adapter's `glab mr create` transport: on, argv of the flags that
   // subcommand lists with the body as one argv element; "0" puts the pre-fix
   // shell string back byte for byte (a known-broken baseline — see the

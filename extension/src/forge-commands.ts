@@ -177,7 +177,7 @@ export function issueEditCmd(forge: ForgeType, number: number, bodyFile?: string
   // documents "If the value starts with `@`, the rest of the value is interpreted as
   // a filename to read the value from", so it is the only spelling that posts the
   // file's contents. Same flag as the two notes arms, which already used it.
-  return `glab api -X PUT --field "description=@${shq(bodyFile ?? "")}" /projects/:id/issues/${number}`;
+  return `glab api -X PUT --header "Content-Type: application/json" --field "description=@${shq(bodyFile ?? "")}" /projects/:id/issues/${number}`;
 }
 
 // ── CI runs ───────────────────────────────────────────────────────────────
