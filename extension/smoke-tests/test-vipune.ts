@@ -129,18 +129,16 @@ const hit = (id: string, similarity: number): MemoryHit => ({ id, content: id, s
 
 // -------------------------------------------- exit-code discrimination (fake binary)
 
-const fakeBin = (script: string): string => {
+const fakeBin = async (script: string): Promise<string> => {
   const dir = mkdtempSync(path.join(tmpdir(), "vip-fake-"));
   const p = path.join(dir, "vipune");
-  Bun.write(p, script);
-  execFile("chmod", ["+x", p]);
+  await Bun.write(p, script);
+  await execFileP("chmod", ["+x", p]);
   return p;
 };
 
 async function withFake(script: string, fn: (bin: string) => Promise<void>) {
-  const bin = fakeBin(script);
-  // chmod is async above; give it a beat then run.
-  await new Promise((r) => setTimeout(r, 30));
+  const bin = await fakeBin(script);
   try {
     await fn(bin);
   } finally {
