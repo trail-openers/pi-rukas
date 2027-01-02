@@ -19,6 +19,8 @@ import { neutraliseEvidence } from "./comment-evidence.ts";
 import { inert } from "./lean-derive-inert.ts";
 import type { ProofFinding, ProofVerdict } from "./lean-direct-proof-review-checks.ts";
 import { publicUnprovenRow } from "./lean-direct-unproven.ts";
+import { WITHHELD } from "./lean-public-words.ts";
+import { publicTextRefusal } from "./public-hygiene-text.ts";
 
 /** How much of the findings' disclosure one reason line carries. */
 const DISCLOSURE_MAX = 1500;
@@ -53,13 +55,7 @@ export function proofCounts(judged: readonly Judged[], total: number) {
 /** One finding and what its check proved, as one line of the reviewer's own words. */
 function findingRow({ finding: f, verdict: v }: Judged): string {
   const what = `${f.claim} (${f.check})`;
-  if (!v.proven)
-    return publicUnprovenRow({
-      severity: f.severity,
-      claim: f.claim,
-      check: f.check,
-      why: v.why,
-    });
+  if (!v.proven) return `${f.severity} unproven (${v.why}): ${what}`;
   const rated = v.listed === true ? `${f.severity} (rare, listed)` : f.severity;
   if (v.regression === true) return `${rated} proven regression: ${what}`;
   if (v.regression === false) return `${rated} red at base too: ${what}`;
@@ -89,7 +85,15 @@ export function findingsComment(judged: readonly Judged[]): string {
  *  push the rest off the line. */
 export function disclosure(judged: readonly Judged[]): string {
   if (judged.length === 0) return "";
-  const rows = judged.map(findingRow);
+  const rows = judged.map((j) => {
+    const row = findingRow(j);
+    if (j.verdict.proven) return row;
+    try {
+      return publicTextRefusal("unproven review finding", row) === undefined ? row : WITHHELD;
+    } catch {
+      return WITHHELD;
+    }
+  });
   // Each row is neutralised (and clipped) on its own, so one long claim cannot push the rest off.
   return `; DISCLOSED: ${rows.map(neutraliseEvidence).join(" / ").slice(0, DISCLOSURE_MAX)}`;
 }
