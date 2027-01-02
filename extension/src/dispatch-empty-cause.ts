@@ -126,6 +126,16 @@ export function dispatchCause(result: DispatchOutcomeFacts): DispatchCause | und
     return "ran-without-output";
   };
   if (result.killCause === "abort") {
+    // A compiled driver can cancel after writing its own report. That prose is
+    // not an empty child outcome, and elapsed time is not pid evidence.
+    if (
+      !isEmptyDispatchResult(result) &&
+      !hasProcess &&
+      !invalidStatus &&
+      result.cause === undefined &&
+      result.errorStop === undefined
+    )
+      return undefined;
     if (
       result.started === false ||
       (!hasProcess &&
