@@ -133,7 +133,7 @@ import type { Target } from "./public-hygiene-target.ts";
 import { publicTextRefusal } from "./public-hygiene-text.ts";
 import type { PublishText, ScanProblem } from "./public-hygiene-types.ts";
 import { type Decision, traceVerdict } from "./public-hygiene-verdict.ts";
-import { type VisibilityFn, ghVisibilityStrict } from "./public-hygiene-visibility.ts";
+import { GITHUB_HOST, type VisibilityFn, ghVisibilityStrict } from "./public-hygiene-visibility.ts";
 import { trace } from "./trace.ts";
 import type { ExecFn } from "./worktree.ts";
 
@@ -339,9 +339,9 @@ export async function inspectCommand(
   opts: InspectOpts = {},
 ): Promise<Decision | undefined> {
   const deny = readDenylist();
-  const earlyContext = async (): Promise<RefusalContext> => {
+  const earlyContext = async (lookup = true): Promise<RefusalContext> => {
     const target = await resolveInspectTarget(command, cwd, exec, opts);
-    const answer = await visibilityForInspectTarget(target, opts);
+    const answer = lookup ? await visibilityForInspectTarget(target, opts) : undefined;
     return sanitizeRefusalContext(refusalContextForInspectTarget(target, answer), deny);
   };
   // A configured denylist nobody could read is not a denylist: refuse rather
@@ -362,11 +362,25 @@ export async function inspectCommand(
   // It is asked of the RAW text on purpose: that is the only view a scan that
   // saw nothing can be contradicted by.
   if (!scan.publishes && !push && looksLikePublish(command)) {
-    const context = await earlyContext();
+    // The direct inspect seam historically did not ask visibility for an
+    // unseen publish. Keep that lookup-free behavior when no remote/executor
+    // resolver is supplied; a resolved target needs the lookup to distinguish
+    // confirmed-public from unknown for the new refusal wording.
+    const lookup = exec !== undefined || opts.remoteUrl !== undefined;
+    const context = await earlyContext(lookup);
+    const target = context.target;
+    const hostedGithub =
+      target !== undefined &&
+      typeof target !== "string" &&
+      target.host === GITHUB_HOST &&
+      target.owner !== "" &&
+      target.repo !== "" &&
+      !target.owner.includes("/") &&
+      !target.repo.includes("/");
     return {
-      // Only a confirmed-public lookup may retain the legacy unseen wording;
-      // a host name alone is not a visibility answer.
-      reason: unseenPublishReason(refusalPrefix(context)),
+      // A host name alone is not a visibility answer; only a confirmed-public
+      // lookup (or the legacy direct seam) retains the old unseen wording.
+      reason: unseenPublishReason(!lookup && hostedGithub ? "" : refusalPrefix(context)),
       verdict: { kind: "unreadable", location: "publish", length: 0 },
     };
   }
