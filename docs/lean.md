@@ -802,9 +802,12 @@ model is asked anything:
    `verify.testDir`, `testDirs` and `testGlob`, or by name where those are not set).
    Rename detection is disabled for the path reads, so a rename is a deletion plus an
    addition and the deleted side cannot disappear from the record.
-2. Every runnable test file is run with `verify.test`, one file at a time and never
-   through a shell. `green` continues, `red` is a failure, and `unclear` or `infra` is
-   an error. Every file is attempted unless the deadline stops the cross-check: an error
+2. Cross-check cells and their runnable test files run in parallel with a bounded
+   width. Each file runs with `verify.test` in argv form, never through a shell.
+   One provisioned scratch clone is copied into an isolated directory per cell, so
+   provisioning is reused without sharing a cell's overlays with another. `green`
+   continues, `red` is a failure, and `unclear` or `infra` is an error. Every file is
+   attempted unless the deadline or cross-check wall stops the cross-check: an error
    makes the whole cell an error, otherwise any red makes it a failure. A test set is
    **sound** when it passes on its author's change and fails at the base.
 3. A cell for attempt A's tests on attempt B's change lays B's complete snapshot first:
@@ -817,6 +820,12 @@ model is asked anything:
    exactly the pick's captured paths, bytes and executable bits; a missing, extra or
    different path prevents a `yes` verdict. The run tree is reset to the attempt's base
    before the pick is laid, and no directory is created through a symbolic-link ancestor.
+
+The attempts gate overlaps the project suite's base and head runs. A speculative base leg can run
+even when a green or capped head makes it unnecessary; its result is recorded when it ran, and
+`baseSkipped` is set only when no base suite result exists. The whole cross-check has a 10-minute
+wall when the run has no deadline; set `PI_ENSEMBLE_LEAN_ATTEMPTS_CROSS_CHECK_WALL_MS` to a positive
+number of milliseconds to choose another bound.
 
 A pick that adds, changes or deletes a test-side file that is not itself a runnable test
 (a helper, conftest, fixture or snapshot), a file one of the `verify` commands names, or

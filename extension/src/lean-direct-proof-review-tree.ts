@@ -14,6 +14,7 @@
  */
 import { mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { removeScratchCell } from "./lean-direct-attempts-copy.ts";
 import { checkPathProblem } from "./lean-direct-proof-review-checks.ts";
 import { provisionWorktree } from "./lean-project-provision.ts";
 import type { ReviewDeps } from "./lean/review-args.ts";
@@ -146,6 +147,40 @@ export async function openScratch(
   const setup = await provisionWorktree(deps.exec, setupRoot, dir);
   for (const { problem } of [links, setup])
     if (problem !== undefined) traceWarn(`scratch tree: ${problem}`);
+  return true;
+}
+
+/**
+ * Make one provisioned scratch tree for a caller that will copy it into isolated cells.
+ * The worktree is required even though the cells are copies: existing setup hooks locate the
+ * main checkout through `--git-common-dir`, which is not the clone's own `.git` directory.
+ */
+export async function openScratchClone(
+  deps: Pick<ReviewDeps, "exec">,
+  from: string,
+  dir: string,
+  ref: string,
+  setupRoot: string = from,
+  signal?: AbortSignal,
+): Promise<boolean> {
+  await removeScratchCell(dir, signal);
+  await removeScratchCell(mainOf(dir), signal);
+  const main = mainOf(dir);
+  const steps: [string, string[]][] = [
+    [from, ["clone", "-q", "--shared", "--no-checkout", from, main]],
+    [main, ["checkout", "-q", "--detach", ref]],
+    [main, ["remote", "remove", "origin"]],
+    [main, ["worktree", "add", "-q", "--detach", dir, ref]],
+  ];
+  for (const [cwd, argv] of steps)
+    if ((await gitQuiet(deps.exec, cwd, argv)) === undefined) {
+      traceWarn(`scratch clone: git ${argv[0] ?? ""} failed at ${ref}`);
+      return false;
+    }
+  const links = await linkShareableDeps(deps.exec, setupRoot, main);
+  const setup = await provisionWorktree(deps.exec, setupRoot, dir);
+  for (const { problem } of [links, setup])
+    if (problem !== undefined) traceWarn(`scratch clone: ${problem}`);
   return true;
 }
 

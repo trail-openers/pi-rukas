@@ -398,7 +398,8 @@ export interface DirectVerifyMeasures {
    *  different command, so a `full` over one directory of it was never observed on its own. */
   fullSatisfiedBy?: "identical" | "covering";
   /** The roster ran no base suite: its head run failed nothing, or its head failures reach the names
-   *  cap. The leg reason distinguishes the two; absent without a roster. */
+   *  cap. The leg reason distinguishes the two; absent without a roster. No base file may also be
+   *  needed. A speculative attempts base that produced a result is recorded as a run instead. */
   baseSkipped?: boolean;
   /** The gate's clock cut or refused a leg. */
   wallCut?: true;

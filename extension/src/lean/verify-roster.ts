@@ -1,13 +1,8 @@
-import { existsSync } from "node:fs";
 import path from "node:path";
+import { execWithSignal } from "../exec-cancel.ts";
 import { idleCallerSuite } from "../lean-caller-verify.ts";
 import { resetGateTree } from "../lean-direct-tree.ts";
-import { runHookProvisioning } from "../lean-project-provision.ts";
-import { verifyHostEnv } from "../work-driver-verify-cmd.ts";
-import { WORKTREE_SETUP_HOOK, linkShareableDeps } from "../worktree-provision.ts";
 import { testLocationOf } from "./config-test-location.ts";
-import { leanRosterBaseSetupEnabled } from "./roster-base-setup-switch.ts";
-import { NO_HOOKS } from "./specify-reset.ts";
 import type { ProjectRosterRecord } from "./state-outcome-maps.ts";
 import {
   PREEXISTING_NAMES_CAP,
@@ -16,14 +11,9 @@ import {
   ROSTER_NAMES_CAP,
   projectRosterProblem,
 } from "./state-outcome-maps.ts";
-import { probeWorktreePath } from "./verify-baseline.ts";
-import { listProjectTestFilesAtBase, undeliveredDeps } from "./verify-roster-base.ts";
-import {
-  type SuiteRun,
-  renderRosterCommand,
-  retargetRosterCommand,
-  runProjectSuite,
-} from "./verify-roster-command.ts";
+import { runProjectSuiteAtBase } from "./verify-roster-base-run.ts";
+import { listProjectTestFilesAtBase } from "./verify-roster-base.ts";
+import { type SuiteRun, renderRosterCommand, runProjectSuite } from "./verify-roster-command.ts";
 import { editedTestFiles, runEditedBaseVersions } from "./verify-roster-edited.ts";
 import { baseFilesFor } from "./verify-roster-ids.ts";
 import { fullTierSatisfiedBy } from "./verify-suite-command.ts";
@@ -53,107 +43,6 @@ export type ProjectRosterOutcome =
 /** Why a roster could not be built — prose for the hand-back, never a verdict. */
 function none(reason: string): ProjectRosterOutcome {
   return { status: "none", reason };
-}
-
-/**
- * The project suite at the base commit, in a throwaway checkout.
- *
- * The tree is at `probeWorktreePath`, under the repo's `.worktrees/`. A project with a
- * `.pi/worktree-setup` gets it run there, as its own worktree did: a base missing what the hook
- * generates fails the tests that need it, and a head failure on them would then be excused. Without
- * one, dependencies are symlinked (`linkShareableDeps`). The report is read BEFORE the `finally`
- * removes the tree: a roster re-read after teardown is a roster read from nothing.
- */
-async function runProjectSuiteAtBase(opts: {
-  exec: VerifyExec;
-  repoRoot: string;
-  baseSha: string;
-  issue: number;
-  timeoutMs: number;
-  command: { bin: string; args: string[]; report: string };
-  headTree: string;
-  /** The test files to run (`verify-roster-ids.ts`); absent is the whole suite. */
-  files?: readonly string[];
-}): Promise<SuiteRun> {
-  const { exec, repoRoot, baseSha, timeoutMs } = opts;
-  const abs = probeWorktreePath(repoRoot, opts.issue, "roster");
-  const run = retargetRosterCommand(opts.command, opts.headTree, abs, opts.files);
-  const hostEnv = verifyHostEnv();
-  const remove = () =>
-    exec("git", {
-      argv: [...NO_HOOKS, "worktree", "remove", "--force", abs],
-      cwd: repoRoot,
-      timeout: 60_000,
-      maxBuffer: 256 * 1024,
-      env: hostEnv,
-    }).catch(() => undefined);
-  // A registration a killed run left behind makes the next `worktree add` at this path refuse.
-  await remove();
-  try {
-    try {
-      await exec("git", {
-        argv: [...NO_HOOKS, "worktree", "add", "--detach", abs, baseSha],
-        cwd: repoRoot,
-        timeout: 120_000,
-        maxBuffer: 1024 * 1024,
-        env: hostEnv,
-      });
-    } catch (err) {
-      return {
-        ran: false,
-        reason: `the base commit ${baseSha.slice(0, 12)} could not be checked out: ${(err as Error)?.message ?? String(err)}`,
-      };
-    }
-    // A configured template with no `{report}` reports to a path this gate cannot predict; reading
-    // the head tree's report as the base's is the one reading that would grade a green on bytes
-    // from the wrong tree, so the base run is not run at all.
-    if (run.bin === "")
-      return {
-        ran: false,
-        reason:
-          "the roster command writes no report the base run can be asked for, so the base run's per-test verdicts cannot be read",
-      };
-    // A base run is only evidence about the project's suite if the suite could actually run, so the
-    // dependencies are verified HERE — before the command is asked, and after provisioning has had its
-    // turn. `linkShareableDeps` never throws and reports no problem for the shape that matters: it
-    // checks a candidate at its SOURCE, so a checkout whose dependency tree never landed is recorded as
-    // a success. A base that cannot import its own suite fails every test, and a head failure naming the
-    // same tests is then excused as "already failing at base" — a green graded on a run nobody watched.
-    // So the checkout is asked directly, in its own cwd, before it is believed: every dependency the
-    // repo carries at its root or in a package dir must be a directory here. A project with nothing to
-    // link has no expected locations, no problem, and is not this refusal.
-    const hook = path.join(repoRoot, WORKTREE_SETUP_HOOK);
-    const viaHook = leanRosterBaseSetupEnabled() && existsSync(hook);
-    const provisioned = await (viaHook
-      ? runHookProvisioning(exec, repoRoot, abs, hook)
-      : linkShareableDeps(exec, repoRoot, abs)
-    ).catch(
-      (err: unknown) =>
-        ({
-          problem: `the provisioner itself failed: ${(err as Error)?.message ?? String(err)}`,
-        }) as const,
-    );
-    // On the hook path only the hook's own failure refuses: its other problems are judged against
-    // repoRoot (a hook that installs from scratch has no source there), which the run's own worktree
-    // only traces, and `undeliveredDeps` below asks what this checkout actually received.
-    const problem = viaHook && !("hookFailed" in provisioned) ? undefined : provisioned.problem;
-    const undelivered = await undeliveredDeps(exec, repoRoot, baseSha, abs);
-    if (undelivered === undefined)
-      return {
-        ran: false,
-        reason: `the base commit's dependency listing could not be read at ${baseSha.slice(0, 12)}, so no base run may excuse a head failure`,
-      };
-    if (problem !== undefined || undelivered.length > 0)
-      return {
-        ran: false,
-        reason: `the base checkout ${abs} never received the project's dependencies (${
-          problem ?? `never arrived: ${clip(undelivered)}`
-        }), so its suite could not have run and no head failure may be excused against it`,
-      };
-    return await runProjectSuite(exec, { cwd: abs, ...run, timeoutMs, reportCwd: abs });
-  } finally {
-    await remove();
-  }
 }
 
 /**
@@ -193,6 +82,8 @@ export async function buildProjectRoster(opts: {
   now?: () => number;
   /** The gate's time left, in ms, when the whole base suite is asked for (an excused failure). Absent is `timeoutMs`. */
   remainingMs?: () => number;
+  /** Start the whole base suite beside the first head run, cancelling it if the head makes it unnecessary. */
+  concurrentBaseHead?: boolean;
   /** A second head run that passed everything, standing in for the first, and what the first had failing. */
   rerun?: { head: SuiteRun; unstable: string };
 }): Promise<ProjectRosterOutcome> {
@@ -218,6 +109,8 @@ export async function buildProjectRoster(opts: {
 
   const clock = opts.now ?? Date.now;
   const headAt = clock();
+  const parallelBaseAt =
+    opts.concurrentBaseHead === true && opts.rerun === undefined ? clock() : undefined;
   const runHead = (ms = timeoutMs): Promise<SuiteRun> =>
     runProjectSuite(exec, {
       cwd: wt,
@@ -228,10 +121,52 @@ export async function buildProjectRoster(opts: {
       // Read from the WORKTREE: the probe tree is removed before the caller reads anything.
       reportCwd: wt,
     });
-  const head = opts.rerun?.head ?? (await runHead());
-  const headMs = clock() - headAt;
-  if (opts.rerun === undefined) opts.legSeconds?.({ head: secondsOf(clock, headAt) });
-  if (!head.ran) return none(`at head: ${head.reason}`);
+  const runAtBase = (files?: { files?: string[] }, ms = timeoutMs, executor = exec) =>
+    runProjectSuiteAtBase({
+      exec: executor,
+      repoRoot,
+      baseSha,
+      issue: opts.issue,
+      timeoutMs: ms,
+      command: rendered,
+      headTree: wt,
+      ...files,
+    });
+  let headMs = 0;
+  let headEnded = headAt;
+  const headPromise = Promise.resolve(opts.rerun?.head ?? runHead()).then((head) => {
+    headEnded = clock();
+    headMs = headEnded - headAt;
+    return head;
+  });
+  const speculativeBaseController =
+    parallelBaseAt === undefined ? undefined : new AbortController();
+  const parallelBasePromise =
+    speculativeBaseController === undefined
+      ? undefined
+      : runAtBase(undefined, timeoutMs, execWithSignal(exec, speculativeBaseController.signal));
+  const baseResultPromise =
+    parallelBasePromise === undefined
+      ? Promise.resolve({ status: "fulfilled", value: undefined } as const)
+      : parallelBasePromise.then(
+          (value) => ({ status: "fulfilled", value }) as const,
+          (reason) => ({ status: "rejected", reason }) as const,
+        );
+  const headResult = await headPromise.then(
+    (value) => ({ status: "fulfilled", value }) as const,
+    (reason) => ({ status: "rejected", reason }) as const,
+  );
+  // Wait for an already-started leg before teardown when the head itself cannot be judged.
+  if (headResult.status === "rejected") {
+    await baseResultPromise;
+    throw headResult.reason;
+  }
+  const head = headResult.value;
+  if (opts.rerun === undefined) opts.legSeconds?.({ head: secondsOf(() => headEnded, headAt) });
+  if (!head.ran) {
+    await baseResultPromise;
+    return none(`at head: ${head.reason}`);
+  }
   // Deduped ONCE, so the two red arms below and the roster's own `failed` list cannot disagree.
   const headFailed = uniqueNames(head.failed);
 
@@ -258,22 +193,34 @@ export async function buildProjectRoster(opts: {
         failed: headFailed,
         passed: opts.unconfirmed === true ? head.passed : [],
       });
-  if ("reason" in ask) return none(ask.reason);
+  if ("reason" in ask) {
+    speculativeBaseController?.abort();
+    await baseResultPromise;
+    return none(ask.reason);
+  }
   const baseAt = clock();
+  // A speculative base is used only when the head actually needs a base answer. In particular, a
+  // green or capped head keeps the established skip decision even if that speculative leg rejects.
+  const baseNeeded = !skipBase && ask.files?.length !== 0;
+  // A green or unnecessary head cancels the speculative leg; a red head keeps it running beside
+  // the head until its result is needed. Both are settled before any tree is torn down.
+  if (skipBase || !baseNeeded) speculativeBaseController?.abort();
+  const baseResult = await baseResultPromise;
+  const parallelBase = baseResult.status === "fulfilled" ? baseResult.value : undefined;
+  if (baseNeeded && baseResult.status === "rejected" && ask.files === undefined)
+    throw baseResult.reason;
+  const parallelBaseUsed = baseNeeded && parallelBase?.ran === true ? parallelBase : undefined;
+  const keepFailedWholeBase =
+    baseNeeded && parallelBase !== undefined && !parallelBase.ran && ask.files === undefined;
   // No file to run: no head failure, a cap skip, or only failures in files the base does not have.
-  const runBase = ask.files?.length !== 0;
-  const runAtBase = (files?: { files?: string[] }, ms = timeoutMs) =>
-    runProjectSuiteAtBase({
-      exec,
-      repoRoot,
-      baseSha,
-      issue: opts.issue,
-      timeoutMs: ms,
-      command: rendered,
-      headTree: wt,
-      ...files,
-    });
-  let base: SuiteRun = !runBase ? { ran: true, passed: [], failed: [] } : await runAtBase(ask);
+  const runBase = parallelBaseUsed !== undefined || baseNeeded;
+  let base: SuiteRun =
+    parallelBaseUsed ??
+    (!runBase
+      ? { ran: true, passed: [], failed: [] }
+      : keepFailedWholeBase
+        ? parallelBase
+        : await runAtBase(ask));
   // A narrowed base run can lose state another file sets up, so a head failure it shows failing there is
   // not excused by it: the whole base suite answers before the failure is charged to the base.
   // Both sides are whole names here: a name is cut only for the record.
@@ -281,7 +228,7 @@ export async function buildProjectRoster(opts: {
     runBase && ask.files !== undefined
       ? headFailed.filter((n) => base.ran && base.failed.includes(n))
       : [];
-  if (shared.length > 0) {
+  if (shared.length > 0 && parallelBaseUsed === undefined) {
     // The whole base suite takes the time the gate has left. With none left the failure is not excused.
     // Capped by the per-run timeout every run has: an unbounded gate clock must not make the run unbounded.
     const ms = Math.floor(Math.min(timeoutMs, opts.remainingMs?.() ?? timeoutMs));
@@ -292,13 +239,27 @@ export async function buildProjectRoster(opts: {
     base = await runAtBase(undefined, ms);
   }
   // The base named every test only when the whole suite ran.
-  const wholeBase = runBase && (ask.files === undefined || shared.length > 0);
-  if (runBase) opts.legSeconds?.({ base: secondsOf(clock, baseAt) });
+  const wholeBase =
+    runBase && (parallelBaseUsed !== undefined || ask.files === undefined || shared.length > 0);
+  if (parallelBaseAt !== undefined && parallelBaseUsed !== undefined)
+    opts.legSeconds?.({ base: secondsOf(clock, parallelBaseAt) });
+  else if (runBase) opts.legSeconds?.({ base: secondsOf(clock, baseAt) });
   if (!base.ran) return none(`at the base commit: ${base.reason}`);
   if (opts.unconfirmed === true && !skipBase && base.passed.length === 0)
     return none(
       "no test passed at the base commit, and nobody confirmed the command: it may not be able to run here",
     );
+
+  // A speculative base is cancelled when the head makes it unnecessary; only a base run that
+  // actually answered the head contributes to the record.
+  const recordedBase = base;
+  const recordedBaseFailed = recordedBase.ran
+    ? recordNames(recordedBase.failed).slice(0, ROSTER_NAMES_CAP)
+    : [];
+  const recordedBaseTotal = recordedBase.ran
+    ? recordedBase.passed.length + recordedBase.failed.length
+    : 0;
+  const baseSkipped = recordedBaseTotal === 0;
 
   // What the suite did on both sides, recorded BEFORE the red arms: a roster red carries it, so the
   // tests that turned the run red are a record a host reads rather than the absence of a roster.
@@ -308,12 +269,12 @@ export async function buildProjectRoster(opts: {
     files: recordedFiles,
     passed: recordNames(head.passed).slice(0, ROSTER_NAMES_CAP),
     failed: recordNames(headFailed).slice(0, ROSTER_NAMES_CAP),
-    baseFailed: recordNames(base.failed).slice(0, ROSTER_NAMES_CAP),
+    baseFailed: recordedBaseFailed,
     total: head.passed.length + head.failed.length,
-    baseTotal: base.passed.length + base.failed.length,
+    baseTotal: recordedBaseTotal,
     // Carried only when the cap actually cut the list: a record naming every file has none to disclose.
     ...(preexisting.length > recordedFiles.length ? { fileCount: preexisting.length } : {}),
-    ...(skipBase ? { baseSkipped: true } : {}),
+    ...(baseSkipped ? { baseSkipped: true } : {}),
     headExit: head.exitCode,
     // The head run covered the project's `verify.full` tier AND exited 0: a tier is judged by its exit,
     // and an accepted report can name no failure beside a non-zero one (a coverage floor).
@@ -355,6 +316,8 @@ export async function buildProjectRoster(opts: {
   const absent = headFailed.filter((name) => !passedAtBase(name) && !baseFailed.has(name));
   const completeShared = headFailed.filter((name) => baseFailed.has(name));
   const sharedDisclosure = (record: ProjectRosterRecord): string[] | undefined => {
+    // A speculative base did not decide a green/capped head, so it cannot disclose shared failures.
+    if (skipBase) return undefined;
     const recordedShared = record.failed.filter((name) => record.baseFailed.includes(name));
     const same =
       completeShared.length === recordedShared.length &&
@@ -386,7 +349,11 @@ export async function buildProjectRoster(opts: {
   // A cap-skipped roster still owes the edited-file leg: its base versions are independent of the
   // skipped suite. Defer the red until that leg has run, then carry its record as well.
   const capReason = capSkip
-    ? `${unexplainedReason(absent)} base skipped: head failures reach the names cap`
+    ? `${unexplainedReason(absent)} ${
+        baseSkipped
+          ? "base skipped: head failures reach the names cap"
+          : "the speculative base run was not needed because head failures reach the names cap"
+      }`
     : undefined;
   // A test that passed at the base and neither passes nor fails at the head was skipped, deleted or not
   // collected there, so nothing judged the head on it. Only a base run that named every test can say so: a

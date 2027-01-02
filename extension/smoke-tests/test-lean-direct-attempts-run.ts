@@ -149,10 +149,10 @@ const leftovers = (repoRoot: string): string[] =>
         c.head === direct?.directHead,
       "the commit holds the pick's own tests and nobody else's",
     );
-    // Three session clones plus a fresh clone for each of the 12 cross-check cells.
+    // Three session clones plus ONE provisioned clone reused by every cross-check cell.
     assert(
-      clones === 15,
-      `every cross-check cell makes its own scratch clone (${String(clones)} clones)`,
+      clones === 4,
+      `cross-check cells reuse one provisioned clone (${String(clones)} clones)`,
     );
     // 3 own runs, 3 base runs, 6 cross runs — one test file each.
     assert(

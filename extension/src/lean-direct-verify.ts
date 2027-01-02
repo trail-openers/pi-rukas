@@ -125,6 +125,8 @@ export interface DirectVerifyCtx {
   /** Room the gate leaves before the deadline on top of the handoff allowance: `directGateReserveMs`
    *  in `direct`, 0 for a gate already inside review (the adoption's). */
   reserveMs: number;
+  /** The attempts mode overlaps the roster's whole base and head suite runs. */
+  concurrentBaseHead?: boolean;
 }
 
 /** One leg's answer: `undefined` passed, `judged` failed the work, `refused` declined to grade. */
@@ -281,6 +283,7 @@ export async function directVerifyOutcome(
       legSeconds: rosterLeg,
       now: ctx.now,
       remainingMs: left,
+      concurrentBaseHead: ctx.concurrentBaseHead === true,
     }).catch((err: unknown) => ({
       status: "none" as const,
       reason: (err as Error)?.message ?? String(err),

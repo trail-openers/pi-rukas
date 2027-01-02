@@ -6,7 +6,7 @@
  * no remote), is given the ticket and nothing of the others, and is asked for the change and tests
  * for it. Then no model is asked anything: every attempt's test files are run with the project's
  * `verify.test` runner, in argv form, at the base, on the attempt's own change and on each other
- * attempt's complete change (`runTestFile`), in a fresh scratch clone for every cell.
+ * attempt's complete change (`runTestFile`), in isolated copies of one provisioned scratch clone.
  * `lean-direct-attempts.ts` reads those runs for soundness, agreement and the pick.
  *
  * The pick's files, its tests included, are laid into the run's worktree and committed by the build
@@ -19,6 +19,19 @@
  */
 import path from "node:path";
 import { execWithSignal } from "./exec-cancel.ts";
+import {
+  CROSS_CHECK_CELL_WIDTH,
+  CROSS_CHECK_FILE_WIDTH,
+  type CrossCheckClock,
+  type TaskLimiter,
+  copyScratchCell,
+  crossCheckClock,
+  mapBounded,
+  removeScratchCell,
+  runAttemptFilesBounded,
+  taskLimiter,
+} from "./lean-direct-attempts-cross.ts";
+import { attemptPrompt } from "./lean-direct-attempts-prompt.ts";
 import {
   type AttemptSnapshot,
   differingPaths,
@@ -42,8 +55,7 @@ import {
 import { DIRECT_FELL_KILLED, combinedSignal, directKilled } from "./lean-direct-cancel.ts";
 import { directSourceRoots, directTestFileProblem } from "./lean-direct-fold.ts";
 import { directGateReserveMs } from "./lean-direct-gate-wall.ts";
-import { protectedPromptBlock } from "./lean-direct-prompt.ts";
-import { closeScratch, openScratch } from "./lean-direct-proof-review-tree.ts";
+import { closeScratch, openScratch, openScratchClone } from "./lean-direct-proof-review-tree.ts";
 import { usableRunner } from "./lean-direct-proof-runner.ts";
 import {
   DIRECT_FELL_EMPTY,
@@ -59,11 +71,8 @@ import { personMergedPaths } from "./lean-land-grant.ts";
 import { entryAt } from "./lean/build-capture.ts";
 import { changedSet, headSha } from "./lean/build-git.ts";
 import { normaliseBuild } from "./lean/build-normalise.ts";
-import { TEST_RUNNER_PLACEHOLDER } from "./lean/config.ts";
 import { handoffAllowanceMs } from "./lean/deadline.ts";
-import { leanIssueSection } from "./lean/issue-prose.ts";
 import { foldProtectedPredicate } from "./lean/protected-globs.ts";
-import { criteriaBlock } from "./lean/spec-blocks.ts";
 import type { PiSpec } from "./lean/spec.ts";
 import { CaptureBudget } from "./lean/specify-capture.ts";
 import { type Proof, TEST_TIMEOUT_MS, runTestFile } from "./lean/specify-proof.ts";
@@ -74,41 +83,7 @@ import { trace, traceWarn } from "./trace.ts";
 /** Why the step fell through when no attempt left a non-test change. */
 export const ATTEMPTS_FELL_EMPTY = "no attempt left a change";
 
-/** The brief of one attempt: the ticket, where it works, and that tests are part of the change. */
-export function attemptPrompt(o: {
-  issue: number;
-  spec: PiSpec;
-  worktree: string;
-  testRunner?: string;
-  issueBody?: string;
-  /** The project's own protected globs (`.pi/work.json` `lean.protectedPaths`), named beside the
-   *  built-ins so a session does not spend itself on an edit the fold reverts (#3269). */
-  protectedPaths?: readonly string[];
-}): string {
-  const protectedLine = protectedPromptBlock(o.protectedPaths);
-  const issueSection = leanIssueSection(o.issueBody, undefined, o.spec.problem);
-  return [
-    `Issue #${String(o.issue)}.`,
-    "",
-    "## The problem",
-    "",
-    o.spec.problem,
-    "",
-    ...(issueSection === "" ? [] : [issueSection, ""]),
-    "## The acceptance criteria",
-    "",
-    criteriaBlock(o.spec),
-    "",
-    "## What to do",
-    "",
-    `Your working directory \`${o.worktree}\` holds the code. Make the change the issue asks for, and add tests for it that fail without your change and pass with it, in the project's own test location and naming style.`,
-    o.testRunner === undefined
-      ? "Use whatever command runs this repository's tests."
-      : `The project runs one test file with \`${o.testRunner}\` — the literal \`${TEST_RUNNER_PLACEHOLDER}\` is replaced by the file's path.`,
-    "Leave your work in the working directory. Do not push, and do not open a pull request.",
-    ...(protectedLine === "" ? [] : [protectedLine]),
-  ].join("\n");
-}
+export { attemptPrompt } from "./lean-direct-attempts-prompt.ts";
 
 /** One attempt after its session: its tree, its captured bytes, and what it changed there. */
 interface Attempt extends AttemptSplit {
@@ -141,11 +116,20 @@ export function cleanupScratches(
 }
 
 /** The normal per-file bound, further cut to the room left outside the direct gate's reserve. */
-export function attemptTestTimeoutMs(ctx: DirectCtx): number | undefined {
-  if (ctx.run.deadlineMs === undefined) return TEST_TIMEOUT_MS;
+export function attemptTestTimeoutMs(
+  ctx: DirectCtx,
+  remainingMs?: () => number,
+): number | undefined {
+  if (remainingMs === undefined && ctx.run.deadlineMs === undefined) return TEST_TIMEOUT_MS;
   const now = ctx.now();
   const left =
-    ctx.run.deadlineMs - now - handoffAllowanceMs() - directGateReserveMs(ctx.run.deadlineMs, now);
+    remainingMs?.() ??
+    (ctx.run.deadlineMs === undefined
+      ? Number.POSITIVE_INFINITY
+      : ctx.run.deadlineMs -
+        now -
+        handoffAllowanceMs() -
+        directGateReserveMs(ctx.run.deadlineMs, now));
   if (Number.isNaN(left) || left === Number.NEGATIVE_INFINITY) return undefined;
   if (left === Number.POSITIVE_INFINITY) return TEST_TIMEOUT_MS;
   const whole = Math.floor(left);
@@ -157,19 +141,9 @@ export async function runAttemptFiles(
   files: readonly string[],
   run: (file: string) => Promise<Proof>,
   onError: (file: string, proof: Proof) => void,
+  limiter: TaskLimiter = taskLimiter(CROSS_CHECK_FILE_WIDTH),
 ): Promise<Cell> {
-  let result: Cell = "pass";
-  for (const file of files) {
-    const proof = await run(file);
-    if (proof.kind === "green") continue;
-    if (proof.kind === "red") {
-      if (result !== "error") result = "fail";
-      continue;
-    }
-    result = "error";
-    onError(file, proof);
-  }
-  return result;
+  return await runAttemptFilesBounded(files, run, onError, limiter);
 }
 
 /** Run the `attempts` mode's direct step. Called by `runDirectAttempt` once the purse and the config allow a child. */
@@ -184,6 +158,8 @@ export async function runAttempts(
     path.join(path.dirname(wt), `lean-${String(ctx.issue)}-${name}`);
   const numbers = Array.from({ length: ATTEMPT_COUNT }, (_, i) => i + 1);
   const cross = tree("cross");
+  const crossCells: string[] = [];
+  let crossClock: CrossCheckClock | undefined;
   const rows: DispatchUsageRow[] = [];
   const exec = execWithSignal(deps.exec, ctx.signal);
   // The protected paths the commit's fold took back (#3269), said on either verdict.
@@ -298,31 +274,67 @@ export async function runAttempts(
     );
     if (directKilled(ctx.signal)) return fell(DIRECT_FELL_KILLED);
 
-    // The cross-check: every cell gets a fresh clone, so no earlier cell's bytes or outputs remain.
+    // One provisioned scratch tree is the template. Each cell is a separate copy, so its overlays
+    // and test outputs cannot become another cell's inputs. Both cells and their files have their
+    // own bounded limiters; the file limiter is shared so nested parallelism cannot multiply without bound.
+    crossClock = crossCheckClock(ctx, undefined, () => {
+      crossStopped = true;
+      unverified ??= "the cross-check exceeded its time bound";
+    });
+    const crossExec = execWithSignal(exec, crossClock.signal);
+    const crossDeps = { ...deps, exec: crossExec };
+    let templateReady = false;
+    try {
+      templateReady = await openScratchClone(
+        crossDeps,
+        ctx.repoRoot,
+        cross,
+        base,
+        ctx.repoRoot,
+        crossClock.signal,
+      );
+    } catch (err) {
+      trace(`lean/direct attempts: cross-check template could not be made: ${errorMessage(err)}`);
+    }
+    if (!templateReady) {
+      crossStopped = true;
+      unverified ??= "the cross-check scratch tree could not be provisioned";
+    }
+    const cellLimiter = taskLimiter(CROSS_CHECK_CELL_WIDTH);
+    const fileLimiter = taskLimiter(CROSS_CHECK_FILE_WIDTH);
+    let cellNumber = 0;
     const cell = async (tests: Attempt, change?: Attempt): Promise<Cell> => {
-      if (directKilled(ctx.signal) || template === undefined || crossStopped) return "error";
+      if (
+        directKilled(ctx.signal) ||
+        template === undefined ||
+        crossStopped ||
+        crossClock?.expired() === true
+      )
+        return "error";
       const where =
         change === undefined ? "base" : `attempt ${String(tests.n)} on attempt ${String(change.n)}`;
+      // A cell's parent contains only that cell, not the template or a sibling.
+      const cellRoot = tree(`cross-cell-${String(++cellNumber)}`);
+      const dir = path.join(cellRoot, "cell");
+      crossCells.push(cellRoot);
       try {
-        if (!(await openScratch(deps, ctx.repoRoot, cross, base))) {
-          trace(`lean/direct attempts: ${where} cell could not make its scratch tree`);
-          return "error";
-        }
+        await removeScratchCell(cellRoot, crossClock?.signal);
+        await copyScratchCell(cross, dir, crossClock?.signal);
         // The other attempt contributes its complete change, including its test-side files. The
         // tests being judged are then overlaid, so a shared path has the intended bytes.
-        layCell(cross, tests, change);
+        layCell(dir, tests, change);
         return await runAttemptFiles(
           tests.run,
           async (file) => {
-            const timeoutMs = attemptTestTimeoutMs(ctx);
+            const timeoutMs = attemptTestTimeoutMs(ctx, crossClock?.remainingMs);
             if (timeoutMs === undefined) {
               crossStopped = true;
               unverified ??=
                 "the cross-check ran out of time before the direct gate's deadline reserve";
               throw new Error("no deadline room remains for the cross-check");
             }
-            return await runTestFile(deps.exec, {
-              wt: cross,
+            return await runTestFile(crossExec, {
+              wt: dir,
               template,
               file,
               limits: { timeoutMs },
@@ -332,12 +344,17 @@ export async function runAttempts(
             trace(
               `lean/direct attempts: ${where} cell error on ${file}: ${proof.kind} — ${proof.detail}`,
             ),
+          fileLimiter,
         );
       } catch (err) {
         trace(`lean/direct attempts: ${where} cell could not run: ${errorMessage(err)}`);
         return "error";
       } finally {
-        cleanupScratch(cross);
+        await removeScratchCell(cellRoot, crossClock?.signal).catch((err: unknown) => {
+          traceWarn(
+            `lean/direct attempts: scratch tree ${cellRoot} could not be removed: ${errorMessage(err)}`,
+          );
+        });
       }
     };
     const observed: Array<AttemptRuns & { on: Record<number, Cell> }> = attempts.map((a) => ({
@@ -347,19 +364,31 @@ export async function runAttempts(
       on: {},
       tokens: a.tokens,
     }));
-    for (const a of attempts) {
-      const seen = observed[a.n - 1];
-      if (seen === undefined || crossStopped || !seen.ran || !seen.changed || a.run.length === 0)
-        continue;
-      seen.own = await cell(a, a);
-      if (seen.own !== "pass" || crossStopped) continue;
-      seen.atBase = await cell(a);
-      if (seen.atBase !== "fail" || crossStopped) continue;
-      for (const b of attempts) {
-        if (crossStopped) break;
-        if (b.ran && b.n !== a.n && b.other.length > 0) seen.on[b.n] = await cell(a, b);
-      }
-    }
+    // Each attempt's own/base cells retain their dependency order, while independent attempts and
+    // all eligible other-attempt cells share the same bounded cell limiter.
+    await Promise.all(
+      attempts.map(async (a) => {
+        const seen = observed[a.n - 1];
+        if (seen === undefined || crossStopped || !seen.ran || !seen.changed || a.run.length === 0)
+          return;
+        seen.own = await cellLimiter.run(() => cell(a, a));
+        if (seen.own !== "pass" || crossStopped || crossClock?.expired() === true) return;
+        seen.atBase = await cellLimiter.run(() => cell(a));
+        if (seen.atBase !== "fail" || crossStopped || crossClock?.expired() === true) return;
+        const others = attempts.filter(
+          (b) => b.ran && b.n !== a.n && b.other.length > 0 && !crossStopped,
+        );
+        await mapBounded(
+          others,
+          async (b) => {
+            seen.on[b.n] = await cell(a, b);
+          },
+          cellLimiter,
+        );
+      }),
+    );
+    // The wall belongs to the cross-check, not to the fold or the head's own gate.
+    crossClock.dispose();
     if (directKilled(ctx.signal)) return fell(DIRECT_FELL_KILLED);
     const judged = judgeAttempts(observed);
     const record: AttemptsRecord = {
@@ -439,7 +468,11 @@ export async function runAttempts(
     let verify: DirectVerify;
     try {
       verify = await directVerifyOutcome(
-        { ...ctx, reserveMs: directGateReserveMs(ctx.run.deadlineMs, ctx.now()) },
+        {
+          ...ctx,
+          reserveMs: directGateReserveMs(ctx.run.deadlineMs, ctx.now()),
+          concurrentBaseHead: true,
+        },
         deps.verifyDeps ?? directVerifyDeps(),
       );
     } catch (err) {
@@ -458,6 +491,7 @@ export async function runAttempts(
       attempts: record,
     };
   } finally {
-    cleanupScratches([cross, ...numbers.map((n) => tree(`attempt-${String(n)}`))]);
+    crossClock?.dispose();
+    cleanupScratches([cross, ...crossCells, ...numbers.map((n) => tree(`attempt-${String(n)}`))]);
   }
 }
