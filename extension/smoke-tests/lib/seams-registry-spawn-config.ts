@@ -13,20 +13,35 @@ import type { Seam } from "./seams-registry.ts";
 export const SEAMS_SPAWN_CONFIG: Seam[] = [
   {
     // #2019 — the operator-config guard: snapshot / verify / restore around a
-    // child's lifetime for the four files that carry the operator's git identity
-    // and gh credentials. `withOperatorConfigGuard` has two production callers
-    // (spawn.ts and work-driver-resume-reattach.ts); `protectedPaths` is exported
+    // child's lifetime for the files that carry the operator's git identity
+    // and forge credentials. `withOperatorConfigGuard` is called by spawn and
+    // the three continuation/re-ask paths; `protectedPaths` is exported
     // only so a test can point the guard at a sentinel home — the real home must
     // never be the fixture, since writing it IS the bug this module fixes.
     file: "spawn-operator-config.ts",
     pending: {},
     testOnly: {
       protectedPaths:
-        "the path resolver, read from the env it is handed; test-operator-config-guard.ts drives every case against a mkdtemp sentinel home through it",
+        "the path resolver, read from the env it is handed; the guard suite drives it against a mkdtemp sentinel home",
       __openInPlaceForTest:
         "the in-place open, so the entry-hardening case can put a symlink at the target at the moment of the open (a swap raced against the guard would prove nothing); lib/opcfg-entry-cases.ts drives it, and restoreOne is its only production caller",
     },
     canary: { symbol: "withOperatorConfigGuard", importer: "spawn.ts" },
+  },
+  {
+    // Redacted leaf-key classification appended to the restore disclosure. The
+    // scanner and its caps live here so spawn-operator-config.ts stays below
+    // the source-size ceiling; restoration never depends on a successful scan.
+    file: "opcfg-keyrecord.ts",
+    pending: {},
+    testOnly: {
+      OPCFG_KEY_RECORD_MAX_BYTES: "the per-side byte ceiling, driven by test-opcfg-keyrecord.ts",
+      OPCFG_KEY_RECORD_MAX_ENTRIES: "the per-side leaf-entry ceiling, driven by test-opcfg-keyrecord.ts",
+      OPCFG_KEY_PATH_MAX_UNITS: "the per-path UTF-16 cut, driven by test-opcfg-keyrecord.ts",
+      OPCFG_KEY_CLAUSE_MAX_UNITS: "the whole-clause UTF-16 ceiling, driven by test-opcfg-keyrecord.ts",
+      OPCFG_KEY_PATH_LIMIT: "the maximum named paths, driven by test-opcfg-keyrecord.ts",
+    },
+    canary: { symbol: "keySetClause", importer: "spawn-operator-config.ts" },
   },
   {
     // The adversarial verdict re-ask, loop side: it turns an unreadable round

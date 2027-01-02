@@ -8,7 +8,7 @@
  * with one `printf`, which took the host's HTTPS pushes down until a manual
  * restore. Relocating the child's HOME would not help — an absolute path defeats
  * it, and moving HOME/XDG breaks gh auth, Pi's agent dir, skills and the vipune
- * cache. So the four files that carry the operator's git identity and gh
+ * cache. So the five files that carry the operator's git identity and forge
  * credentials are snapshotted before the child spawns and verified when it ends:
  * any change is restored from the snapshot and reported. A child cannot leave
  * the operator's identity or credential helper altered.
@@ -28,7 +28,7 @@
  * Concurrency is accepted rather than prevented: two overlapping children share
  * one snapshot set, so whichever ends first restores the other's in-flight
  * bytes. That is why every line says "during the <role> run" and names the
- * path — the warn is the attribution, and it is disclosure only: `ok`,
+ * path — the warn records a change in that window, not its author; it is disclosure only: `ok`,
  * `loopOutcome` and the adversarial/lens verdicts are untouched, since the
  * restore already happened. A legitimate operator edit made while a child runs
  * is reverted by the same rule; the line names the file.
@@ -49,7 +49,7 @@
  *
  * For a REVIEWER role the same window also lists the top level of `$HOME` before
  * and after the child and reports one line per NEW entry — a reviewer is the
- * child that probes hostile config, and the four protected files say nothing
+ * child that probes hostile config, and the five protected files say nothing
  * about a name the child creates elsewhere under the operator's home (`~/.pi`,
  * `~/.cache`, a dotfile of its own). Listing is disclosure, never deletion: the
  * operator's own entries are not this guard's to remove, and a line naming a
@@ -59,10 +59,10 @@
  * The same window measures a second leftover a name cannot express: the BYTES a
  * reviewer child leaves under the temp root it ran with. A lens that builds
  * synthetic fixtures to test its own claim can fill a temp quota and take the
- * next child down with it, and neither the four config files nor a `$HOME` name
+ * next child down with it, and neither the five config files nor a `$HOME` name
  * says anything about that. `temp-watch.ts` owns the walk, its bounds and what
  * may be reported; the pair of measurements is taken here, in the same window,
- * for the same reason and with the same accepted overlap in attribution.
+ * for the same reason and with the same accepted overlap in the window.
  *
  * What the guard cannot catch: a write that lands after the child exits (a
  * detached grandchild), since one snapshot set belongs to one child. Group-kill
@@ -75,6 +75,7 @@ import { constants, type FileHandle, access, lstat, open, readFile, rm } from "n
 import os from "node:os";
 import path from "node:path";
 import { type HomeBaseline, homeEntries, homeNewEntryLines } from "./home-watch.ts";
+import { keySetClause } from "./opcfg-keyrecord.ts";
 import { isPlainObject } from "./plain-object.ts";
 import { isReviewerRole } from "./review-bounds.ts";
 import { type TempMeasure, tempAllocatedBytes, tempBytesLines, tempRoot } from "./temp-watch.ts";
@@ -415,12 +416,16 @@ export async function withOperatorConfigGuard<R>(
     for (const snap of snapshots) {
       // A baseline exists for every entry in `snapshots`, so a failed read here
       // is a violation to repair rather than a path to leave alone.
-      if (!differsFrom(snap.bytes, await readSnapshot(snap.path))) continue;
+      const after = await readSnapshot(snap.path);
+      if (!differsFrom(snap.bytes, after)) continue;
       const code = await restoreOne(snap.path, snap.bytes);
+      // Classification is disclosure only and runs after restoration: a parser
+      // failure or cap can never prevent the byte restore.
+      const clause = keySetClause(snap.path, snap.bytes, after);
       violations.push(
         code === undefined
-          ? `operator-config: ${snap.path} modified during the ${role} run — restored`
-          : `operator-config: ${snap.path} modified during the ${role} run — NOT restored (${code})`,
+          ? `operator-config: ${snap.path} modified during the ${role} run — restored${clause}`
+          : `operator-config: ${snap.path} modified during the ${role} run — NOT restored (${code})${clause}`,
       );
     }
     // The $HOME disclosure, in the same channel and the same array as the restore

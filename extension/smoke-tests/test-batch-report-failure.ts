@@ -306,7 +306,7 @@ const succeeded: DispatchResult = {
   const hijacked: DispatchResult = {
     ...succeeded,
     operatorConfig: [
-      "operator-config: /operator/.gitconfig modified during the developer run — restored",
+      "operator-config: /operator/.gitconfig modified during the developer run — restored; key set unchanged",
     ],
   };
   const batch = formatBatchReport({
@@ -320,7 +320,8 @@ const succeeded: DispatchResult = {
   const hijackSection = batch.split("=== ").find((s) => s.startsWith("developer[hijack]"));
   assert(
     hijackSection !== undefined &&
-      hijackSection.includes("VIOLATION: operator-config: /operator/.gitconfig"),
+      hijackSection.includes("VIOLATION: operator-config: /operator/.gitconfig") &&
+      hijackSection.includes("key set unchanged"),
     "the batch report renders the member's operatorConfig line as a VIOLATION",
   );
   const cleanSection = batch.split("=== ").find((s) => s.startsWith("explore[clean]"));
@@ -335,7 +336,8 @@ const succeeded: DispatchResult = {
   assert(
     formatSingleReport("j1", "developer[hijack]", hijacked).includes(
       "VIOLATION: operator-config: /operator/.gitconfig",
-    ),
+    ) &&
+    formatSingleReport("j1", "developer[hijack]", hijacked).includes("key set unchanged"),
     "...and the single report renders the same line, so the two shapes agree",
   );
   {
