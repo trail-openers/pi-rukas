@@ -3,9 +3,9 @@
  *
  * The reviewer that looked for a fault and proved it rates it too high: in the recorded runs about one in
  * six of its HIGH and CRITICAL findings was one that independent judges would hold a change for. So three
- * readers who did not review the change are asked that one question about each HIGH one. One HOLD is enough
- * to hold, and so is any answer that cannot be read: only a finding all three would LIST is listed in the PR
- * and ships. A CRITICAL finding always holds.
+ * readers who did not review the change are asked that one question about each. Two of them hold a HIGH
+ * finding and one alone a CRITICAL one; an answer that cannot be read counts as a HOLD. A finding with fewer
+ * is listed in the PR and ships.
  *
  * A finding an earlier review held the head over is not asked about again: it is settled by its own check.
  */
@@ -18,8 +18,9 @@ import { fenceText } from "./lean/text-fence.ts";
 import { redactSecrets } from "./secret-patterns.ts";
 import { trace } from "./trace.ts";
 
-/** How many readers are asked; each can hold the change. */
+/** How many readers are asked, and how many of them it takes to hold the change over a finding. */
 export const WEIGH_READERS = 3;
+const HOLDS_AT = { CRITICAL: 1, HIGH: 2 };
 /** The role on the usage rows. */
 const WEIGHER_ROLE = "finding-weigher";
 const ISSUE_MAX = 16_000;
@@ -27,10 +28,9 @@ const CHECK_MAX = 5_000;
 const DIFF_MAX = 160_000;
 const CLAIM_MAX = 2_000;
 
-/** A finding that can hold a change: proven, HIGH or above, and not listed by all readers. */
+/** A finding that can hold a change: proven, HIGH or above, and not listed by the readers. */
 export const holds = ({ finding, verdict }: Judged): boolean =>
-  verdict.proven &&
-  (finding.severity === "CRITICAL" || (finding.severity === "HIGH" && verdict.listed !== true));
+  verdict.proven && finding.severity in HOLDS_AT && verdict.listed !== true;
 
 const atTheBase = (j: Judged): string =>
   j.verdict.regression === true
@@ -88,8 +88,7 @@ export function listedIn(text: string, count: number): Set<number> {
   return new Set(said.filter((m) => m?.[2]?.toUpperCase() === "LIST").map((m) => Number(m?.[1])));
 }
 
-/** `judged` with every HIGH finding that all readers would list marked so. A CRITICAL one is never asked
- *  about: it holds. Never throws. */
+/** `judged` with every serious finding that too few readers hold the change for marked as listed. Never throws. */
 export async function weighFindings(
   deps: Pick<ReviewDeps, "dispatch" | "exec">,
   judged: readonly Judged[],
@@ -105,7 +104,7 @@ export async function weighFindings(
     rows: DispatchUsageRow[];
   },
 ): Promise<Judged[]> {
-  const findings = judged.filter((j) => holds(j) && j.finding.severity === "HIGH");
+  const findings = judged.filter(holds);
   if (findings.length === 0) return [...judged];
   const argv = ["diff", "--no-ext-diff", "--no-textconv", o.range];
   const shown = await gitQuiet(deps.exec, o.repoRoot, argv);
@@ -131,7 +130,9 @@ export async function weighFindings(
   const replies = await Promise.all(Array.from({ length: WEIGH_READERS }, read));
   return judged.map((j) => {
     const n = findings.indexOf(j) + 1;
-    return n > 0 && replies.every((listed) => listed.has(n))
+    const against = replies.filter((listed) => !listed.has(n)).length;
+    return n > 0 &&
+      against < (j.finding.severity === "CRITICAL" ? HOLDS_AT.CRITICAL : HOLDS_AT.HIGH)
       ? { ...j, verdict: { ...j.verdict, listed: true } }
       : j;
   });
