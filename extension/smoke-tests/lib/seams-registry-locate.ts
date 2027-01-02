@@ -12,6 +12,8 @@
  * before this entry was added, and the entry plus its field would have crossed it (AGENTS.md §12).
  */
 
+import ts from "typescript";
+
 /**
  * Classify one candidate source file (its `name` relative to `src/`, so a
  * subdirectory path carries its directory) for a seam whose caller is not at `src/`'s
@@ -24,16 +26,60 @@ export type SeamLocator = (source: {
   text: string;
 }) => { production: boolean; importsSeam: boolean };
 
+/** Whether a declaration has no runtime binding from its module. */
+function isTypeOnlyDeclaration(statement: ts.Statement): boolean {
+  if (ts.isImportDeclaration(statement)) {
+    const clause = statement.importClause;
+    if (!clause) return false;
+    if (clause.isTypeOnly) return true;
+    const bindings = clause.namedBindings;
+    return (
+      !clause.name &&
+      bindings !== undefined &&
+      ts.isNamedImports(bindings) &&
+      bindings.elements.length > 0 &&
+      bindings.elements.every((element) => element.isTypeOnly)
+    );
+  }
+  if (ts.isExportDeclaration(statement)) {
+    if (statement.isTypeOnly) return true;
+    const clause = statement.exportClause;
+    return (
+      clause !== undefined &&
+      ts.isNamedExports(clause) &&
+      clause.elements.length > 0 &&
+      clause.elements.every((element) => element.isTypeOnly)
+    );
+  }
+  return false;
+}
+
 /**
- * Match a seam reference only in a value declaration. Type-only imports and
- * re-exports are removed first, including multiline declarations, without
- * consuming the following declaration. Named binding lists stay opaque so
- * reserved names such as `import as` do not look like new declarations.
+ * Match a seam reference only in a value declaration. Parsing the declarations
+ * keeps comments, string-named bindings, and inline type specifiers from
+ * looking like runtime imports.
  */
 export function hasRuntimeSeamReference(text: string, reference: RegExp): boolean {
-  const typeOnlyDeclaration =
-    /\b(?:import|export)\s+type\b(?:\{[^}]*\}|(?!\b(?:import|export)\b)[\s\S])*?from\s*["'][^"']+["']\s*;?/g;
-  return reference.test(text.replace(typeOnlyDeclaration, " "));
+  reference.lastIndex = 0;
+  if (!reference.test(text)) return false;
+  const source = ts.createSourceFile(
+    "seam.ts",
+    text,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS,
+  );
+  let runtimeText = "";
+  let offset = 0;
+  for (const statement of source.statements) {
+    if (!isTypeOnlyDeclaration(statement)) continue;
+    const start = statement.getFullStart();
+    const end = statement.getEnd();
+    runtimeText += text.slice(offset, start) + " ".repeat(end - start);
+    offset = end;
+  }
+  reference.lastIndex = 0;
+  return reference.test(runtimeText + text.slice(offset));
 }
 
 export const SEAMS_CONTINUATION: import("./seams-registry.ts").Seam[] = [

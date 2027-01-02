@@ -133,6 +133,22 @@ for (const { seam, locate } of locatedSeams) {
     !locate(source(`export type { export as TypeOnly } from "${specifier}";`)).importsSeam,
     `${seam.file} rejects export type with a reserved binding`,
   );
+  assert(
+    !locate(source(`import type { "} import" as TypeOnly } from "${specifier}";`)).importsSeam,
+    `${seam.file} rejects import type with a string-named binding`,
+  );
+  assert(
+    !locate(source(`import { type TypeOnly } from "${specifier}";`)).importsSeam,
+    `${seam.file} rejects inline type-only import`,
+  );
+  assert(
+    !locate(source(`export { type TypeOnly } from "${specifier}";`)).importsSeam,
+    `${seam.file} rejects inline type-only export`,
+  );
+  assert(
+    !locate(source(`import // comment\ntype { TypeOnly } from "${specifier}";`)).importsSeam,
+    `${seam.file} rejects import type after a line comment`,
+  );
 }
 
 for (const seam of [...SEAMS, ...SEAMS_1454]) {
