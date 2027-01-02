@@ -27,6 +27,7 @@ import {
   copyScratchCell,
   crossCheckClock,
   mapBounded,
+  removeScratchCell,
   runAttemptFilesBounded,
   taskLimiter,
 } from "./lean-direct-attempts-cross.ts";
@@ -284,7 +285,14 @@ export async function runAttempts(
     const crossDeps = { ...deps, exec: crossExec };
     let templateReady = false;
     try {
-      templateReady = await openScratchClone(crossDeps, ctx.repoRoot, cross, base);
+      templateReady = await openScratchClone(
+        crossDeps,
+        ctx.repoRoot,
+        cross,
+        base,
+        ctx.repoRoot,
+        crossClock.signal,
+      );
     } catch (err) {
       trace(`lean/direct attempts: cross-check template could not be made: ${errorMessage(err)}`);
     }
@@ -305,11 +313,13 @@ export async function runAttempts(
         return "error";
       const where =
         change === undefined ? "base" : `attempt ${String(tests.n)} on attempt ${String(change.n)}`;
-      const dir = tree(`cross-cell-${String(++cellNumber)}`);
-      crossCells.push(dir);
+      // A cell's parent contains only that cell, not the template or a sibling.
+      const cellRoot = tree(`cross-cell-${String(++cellNumber)}`);
+      const dir = path.join(cellRoot, "cell");
+      crossCells.push(cellRoot);
       try {
-        cleanupScratch(dir);
-        copyScratchCell(cross, dir);
+        await removeScratchCell(cellRoot, crossClock?.signal);
+        await copyScratchCell(cross, dir, crossClock?.signal);
         // The other attempt contributes its complete change, including its test-side files. The
         // tests being judged are then overlaid, so a shared path has the intended bytes.
         layCell(dir, tests, change);
@@ -340,7 +350,11 @@ export async function runAttempts(
         trace(`lean/direct attempts: ${where} cell could not run: ${errorMessage(err)}`);
         return "error";
       } finally {
-        cleanupScratch(dir);
+        await removeScratchCell(cellRoot, crossClock?.signal).catch((err: unknown) => {
+          traceWarn(
+            `lean/direct attempts: scratch tree ${cellRoot} could not be removed: ${errorMessage(err)}`,
+          );
+        });
       }
     };
     const observed: Array<AttemptRuns & { on: Record<number, Cell> }> = attempts.map((a) => ({

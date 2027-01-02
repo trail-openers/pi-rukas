@@ -819,10 +819,11 @@ model is asked anything:
    different path prevents a `yes` verdict. The run tree is reset to the attempt's base
    before the pick is laid, and no directory is created through a symbolic-link ancestor.
 
-The attempts gate overlaps the project suite's base and head runs. The whole
-cross-check has a 10-minute wall when the run has no deadline; set
-`PI_ENSEMBLE_LEAN_ATTEMPTS_CROSS_CHECK_WALL_MS` to a positive number of milliseconds
-to choose another bound.
+The attempts gate overlaps the project suite's base and head runs. A speculative base leg can run
+even when a green or capped head makes it unnecessary; its result is recorded when it ran, and
+`baseSkipped` is set only when no base suite result exists. The whole cross-check has a 10-minute
+wall when the run has no deadline; set `PI_ENSEMBLE_LEAN_ATTEMPTS_CROSS_CHECK_WALL_MS` to a positive
+number of milliseconds to choose another bound.
 
 A pick that adds, changes or deletes a test-side file that is not itself a runnable test
 (a helper, conftest, fixture or snapshot), a file one of the `verify` commands names, or

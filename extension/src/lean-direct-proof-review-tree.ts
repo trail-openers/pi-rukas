@@ -14,6 +14,7 @@
  */
 import { mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { removeScratchCell } from "./lean-direct-attempts-copy.ts";
 import { checkPathProblem } from "./lean-direct-proof-review-checks.ts";
 import { provisionWorktree } from "./lean-project-provision.ts";
 import type { ReviewDeps } from "./lean/review-args.ts";
@@ -159,8 +160,10 @@ export async function openScratchClone(
   dir: string,
   ref: string,
   setupRoot: string = from,
+  signal?: AbortSignal,
 ): Promise<boolean> {
-  closeScratch(dir);
+  await removeScratchCell(dir, signal);
+  await removeScratchCell(mainOf(dir), signal);
   const steps: [string, string[]][] = [
     [from, ["clone", "-q", "--shared", "--no-checkout", from, dir]],
     [dir, ["checkout", "-q", "--detach", ref]],

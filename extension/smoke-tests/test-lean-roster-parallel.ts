@@ -58,8 +58,10 @@ try {
     `head and base suite runs overlap (widest ${String(widest)}, runs ${runs.join(",")})`,
   );
   assert(
-    outcome.status === "roster",
-    `the concurrent roster still returns a roster (${outcome.status})`,
+    outcome.status === "roster" &&
+      outcome.record.baseSkipped !== true &&
+      outcome.record.baseTotal > 0,
+    `a speculative base that ran is recorded as a run, not a skip (${outcome.status})`,
   );
 
   // A head-side failure must not return while the already-started base leg is still using its tree.
@@ -90,6 +92,34 @@ try {
     `a head failure waits for the concurrent base leg (rejected ${String(rejected)}, base finished ${String(baseFinished)})`,
   );
   await new Promise((resolve) => setTimeout(resolve, 100));
+
+  // A green head must keep its base-skip decision when the speculative base rejects before checkout.
+  rmSync(path.join(repo, ".lean-roster-report.xml"), { recursive: true, force: true });
+  const rejectingBaseExec = ((cmd: string, opts: ExecOpts = {}) => {
+    if (cmd === "git" && opts.argv?.includes("remove")) throw new Error("base rejected");
+    return exec(cmd, opts);
+  }) as VerifyExec;
+  const green = await buildProjectRoster({
+    exec: rejectingBaseExec,
+    repoRoot: repo,
+    wt: repo,
+    baseSha: base,
+    issue: 1,
+    timeoutMs: 5_000,
+    config: {
+      test: "sh {file}",
+      roster: "sh roster.sh {report}",
+      testDir: "tests",
+      testGlob: "*.test.sh",
+    },
+    concurrentBaseHead: true,
+  });
+  assert(
+    green.status === "roster" &&
+      green.record.baseSkipped === true &&
+      green.record.baseTotal === 0,
+    `a green head is not turned unknown by an unneeded base rejection (${green.status})`,
+  );
 } finally {
   rmSync(sandbox, { recursive: true, force: true });
 }

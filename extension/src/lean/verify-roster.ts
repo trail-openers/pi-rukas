@@ -146,9 +146,8 @@ export async function buildProjectRoster(opts: {
     parallelBasePromise ?? Promise.resolve(undefined),
   ] as const);
   if (headResult.status === "rejected") throw headResult.reason;
-  if (baseResult.status === "rejected") throw baseResult.reason;
   const head = headResult.value;
-  const parallelBase = baseResult.value;
+  const parallelBase = baseResult.status === "fulfilled" ? baseResult.value : undefined;
   if (opts.rerun === undefined) opts.legSeconds?.({ head: secondsOf(() => headEnded, headAt) });
   if (!head.ran) return none(`at head: ${head.reason}`);
   // Deduped ONCE, so the two red arms below and the roster's own `failed` list cannot disagree.
@@ -179,11 +178,13 @@ export async function buildProjectRoster(opts: {
       });
   if ("reason" in ask) return none(ask.reason);
   const baseAt = clock();
-  // A concurrent whole-base run is used whenever the ordinary narrowed run would have been needed.
-  // A green or capped head still skips it for the record, just as it skips the ordinary base leg.
-  const parallelBaseUsed = parallelBase !== undefined && !skipBase ? parallelBase : undefined;
+  // A speculative base is used only when the head actually needs a base answer. In particular, a
+  // green or capped head keeps the established skip decision even if that speculative leg rejects.
+  const baseNeeded = !skipBase && ask.files?.length !== 0;
+  if (baseNeeded && baseResult.status === "rejected") throw baseResult.reason;
+  const parallelBaseUsed = baseNeeded && parallelBase !== undefined ? parallelBase : undefined;
   // No file to run: no head failure, a cap skip, or only failures in files the base does not have.
-  const runBase = parallelBaseUsed !== undefined || ask.files?.length !== 0;
+  const runBase = parallelBaseUsed !== undefined || baseNeeded;
   let base: SuiteRun =
     parallelBaseUsed ?? (!runBase ? { ran: true, passed: [], failed: [] } : await runAtBase(ask));
   // A narrowed base run can lose state another file sets up, so a head failure it shows failing there is
@@ -206,7 +207,10 @@ export async function buildProjectRoster(opts: {
   // The base named every test only when the whole suite ran.
   const wholeBase =
     runBase && (parallelBaseUsed !== undefined || ask.files === undefined || shared.length > 0);
-  if (parallelBaseUsed !== undefined && parallelBaseAt !== undefined)
+  if (
+    parallelBaseAt !== undefined &&
+    (parallelBaseUsed !== undefined || parallelBase?.ran === true)
+  )
     opts.legSeconds?.({ base: secondsOf(clock, parallelBaseAt) });
   else if (runBase) opts.legSeconds?.({ base: secondsOf(clock, baseAt) });
   if (!base.ran) return none(`at the base commit: ${base.reason}`);
@@ -214,6 +218,19 @@ export async function buildProjectRoster(opts: {
     return none(
       "no test passed at the base commit, and nobody confirmed the command: it may not be able to run here",
     );
+
+  // A speculative base can have run even when the head made it unnecessary. Record that run's
+  // actual totals instead of claiming a skip; any roster with no base suite result carries
+  // baseSkipped and a zero base total.
+  const speculativeBase = skipBase && parallelBase?.ran === true ? parallelBase : undefined;
+  const recordedBase = speculativeBase ?? base;
+  const recordedBaseFailed = recordedBase.ran
+    ? recordNames(recordedBase.failed).slice(0, ROSTER_NAMES_CAP)
+    : [];
+  const recordedBaseTotal = recordedBase.ran
+    ? recordedBase.passed.length + recordedBase.failed.length
+    : 0;
+  const baseSkipped = recordedBaseTotal === 0;
 
   // What the suite did on both sides, recorded BEFORE the red arms: a roster red carries it, so the
   // tests that turned the run red are a record a host reads rather than the absence of a roster.
@@ -223,12 +240,12 @@ export async function buildProjectRoster(opts: {
     files: recordedFiles,
     passed: recordNames(head.passed).slice(0, ROSTER_NAMES_CAP),
     failed: recordNames(headFailed).slice(0, ROSTER_NAMES_CAP),
-    baseFailed: recordNames(base.failed).slice(0, ROSTER_NAMES_CAP),
+    baseFailed: recordedBaseFailed,
     total: head.passed.length + head.failed.length,
-    baseTotal: base.passed.length + base.failed.length,
+    baseTotal: recordedBaseTotal,
     // Carried only when the cap actually cut the list: a record naming every file has none to disclose.
     ...(preexisting.length > recordedFiles.length ? { fileCount: preexisting.length } : {}),
-    ...(skipBase ? { baseSkipped: true } : {}),
+    ...(baseSkipped ? { baseSkipped: true } : {}),
     headExit: head.exitCode,
     // The head run covered the project's `verify.full` tier AND exited 0: a tier is judged by its exit,
     // and an accepted report can name no failure beside a non-zero one (a coverage floor).
@@ -270,6 +287,8 @@ export async function buildProjectRoster(opts: {
   const absent = headFailed.filter((name) => !passedAtBase(name) && !baseFailed.has(name));
   const completeShared = headFailed.filter((name) => baseFailed.has(name));
   const sharedDisclosure = (record: ProjectRosterRecord): string[] | undefined => {
+    // A speculative base did not decide a green/capped head, so it cannot disclose shared failures.
+    if (skipBase) return undefined;
     const recordedShared = record.failed.filter((name) => record.baseFailed.includes(name));
     const same =
       completeShared.length === recordedShared.length &&
@@ -301,7 +320,11 @@ export async function buildProjectRoster(opts: {
   // A cap-skipped roster still owes the edited-file leg: its base versions are independent of the
   // skipped suite. Defer the red until that leg has run, then carry its record as well.
   const capReason = capSkip
-    ? `${unexplainedReason(absent)} base skipped: head failures reach the names cap`
+    ? `${unexplainedReason(absent)} ${
+        baseSkipped
+          ? "base skipped: head failures reach the names cap"
+          : "the speculative base run was not needed because head failures reach the names cap"
+      }`
     : undefined;
   // A test that passed at the base and neither passes nor fails at the head was skipped, deleted or not
   // collected there, so nothing judged the head on it. Only a base run that named every test can say so: a

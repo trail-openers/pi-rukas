@@ -5,7 +5,6 @@
  * provisioned files, but gives every cell its own working files; no cell overlays another cell's
  * snapshot. The copy is deliberately a filesystem copy, not another `git clone` or setup-hook run.
  */
-import { cpSync, rmSync } from "node:fs";
 import type { Cell } from "./lean-direct-attempts.ts";
 import { directGateReserveMs } from "./lean-direct-gate-wall.ts";
 import { handoffAllowanceMs } from "./lean/deadline.ts";
@@ -70,10 +69,26 @@ export async function mapBounded<T, R>(
   fn: (item: T) => Promise<R>,
   limiter: TaskLimiter,
 ): Promise<R[]> {
-  // A rejection must not let the caller tear down a cell while its sibling tasks still use it.
-  const settled = await Promise.allSettled(items.map((item) => limiter.run(() => fn(item))));
+  // Only two items per caller may be outstanding. With the four-slot file limiter, one cell with a
+  // large test set therefore cannot enqueue the whole set ahead of every other cell; each cell can
+  // still run two of its own files concurrently. A rejection is held until all sibling tasks settle.
+  const settled: Array<PromiseSettledResult<R> | undefined> = new Array(items.length);
+  let next = 0;
+  const worker = async (): Promise<void> => {
+    while (next < items.length) {
+      const i = next++;
+      const item = items[i] as T;
+      try {
+        settled[i] = { status: "fulfilled", value: await limiter.run(() => fn(item)) };
+      } catch (reason) {
+        settled[i] = { status: "rejected", reason };
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(2, items.length) }, async () => await worker()));
   const values: R[] = [];
   for (const result of settled) {
+    if (result === undefined) throw new Error("a bounded map task did not settle");
     if (result.status === "rejected") throw result.reason;
     values.push(result.value);
   }
@@ -101,18 +116,7 @@ export async function runAttemptFilesBounded(
   return result;
 }
 
-/** Copy a provisioned scratch clone into a cell's own directory. */
-export function copyScratchCell(template: string, destination: string): void {
-  // Remove a stale destination (including a link to another tree), and do not carry provisioned
-  // symlinks across cells: a write through one cell's link would otherwise reach every other cell.
-  rmSync(destination, { recursive: true, force: true });
-  cpSync(template, destination, {
-    recursive: true,
-    dereference: true,
-    force: true,
-    errorOnExist: false,
-  });
-}
+export { copyScratchCell, removeScratchCell } from "./lean-direct-attempts-copy.ts";
 
 /** The clock shared by every cell, including cells still queued behind the width limit. */
 export interface CrossCheckClock {

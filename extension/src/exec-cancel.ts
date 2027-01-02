@@ -12,17 +12,21 @@ export function execAbortError(): Error {
 export function execWithSignal(exec: ExecFn, signal: AbortSignal | undefined): ExecFn {
   if (signal === undefined) return exec;
   return (cmd, opts) => {
-    if (signal.aborted) return Promise.reject(execAbortError());
+    // A caller may already have bound its own cancellation signal. Compose it with this wrapper's
+    // signal instead of replacing it, so nested wrappers cannot strand the underlying process.
+    const commandSignal =
+      opts?.signal === undefined ? signal : AbortSignal.any([signal, opts.signal]);
+    if (commandSignal.aborted) return Promise.reject(execAbortError());
     return new Promise((resolve, reject) => {
       let done = false;
-      const cleanup = (): void => signal.removeEventListener("abort", onAbort);
+      const cleanup = (): void => commandSignal.removeEventListener("abort", onAbort);
       const onAbort = (): void => {
         if (done) return;
         done = true;
         cleanup();
         reject(execAbortError());
       };
-      signal.addEventListener("abort", onAbort, { once: true });
+      commandSignal.addEventListener("abort", onAbort, { once: true });
       const settle = (callback: () => void): void => {
         if (done) return;
         done = true;
@@ -30,22 +34,22 @@ export function execWithSignal(exec: ExecFn, signal: AbortSignal | undefined): E
         callback();
       };
       try {
-        Promise.resolve(exec(cmd, { ...opts, signal })).then(
+        Promise.resolve(exec(cmd, { ...opts, signal: commandSignal })).then(
           (result) =>
             settle(() => {
-              if (signal.aborted) reject(execAbortError());
+              if (commandSignal.aborted) reject(execAbortError());
               else resolve(result);
             }),
           (err: unknown) =>
             settle(() => {
-              if (signal.aborted) reject(execAbortError());
+              if (commandSignal.aborted) reject(execAbortError());
               else reject(err);
             }),
         );
       } catch (err) {
         settle(() => reject(err));
       }
-      if (signal.aborted) onAbort();
+      if (commandSignal.aborted) onAbort();
     });
   };
 }
