@@ -8,7 +8,8 @@
  * receives the adapter's `run`, `withBodyFile` and `checkPublicText` closures, so
  * the exec policy, the public-only gate and the temp-file lifecycle stay the
  * adapter's, and this file owns only what a body write does before and after the
- * command. `forgeWrites()` returns the methods the Forge object spreads in.
+ * command. `forgeWrites()` returns the methods the Forge object spreads in,
+ * including the issue-close operation and its optional checked comment arm.
  *
  * ## Why the guarantees live HERE and not in a builder
  *
@@ -267,6 +268,19 @@ export function forgeWrites(deps: ForgeWritesDeps) {
   const { forge, run, withBodyFile, checkPublicText } = deps;
   /** The adapter's `run` served to the read-back seams, which take a string command. */
   const readRun: ReadBackRun = (cmd, map, extra) => run(cmd, map, extra);
+  /** Post a note on an issue. Kept as a named closure so the issue-close
+   * operation can use the same checked, read-back comment writer. */
+  const issueComment = async (number: number, body: string): Promise<string> => {
+    const checkedBody = (await checkPublicText("issue comment", body)).text;
+    const posted = await postBody(deps, "issue comment", checkedBody, {
+      command: (file) => cmds.issueCommentCmd(forge, number, file),
+      map: (stdout) => stdout,
+      replyField: "body",
+      readStored: () => readStoredCommentRows(forge, readRun, "issue", number),
+    });
+    return unwritten("issue comment", posted.mapped);
+  };
+
   return {
     /**
      * File an issue. The fence runs before `createIssue` builds anything, so a
@@ -339,16 +353,12 @@ export function forgeWrites(deps: ForgeWritesDeps) {
       return unwritten("issue edit", posted.mapped);
     },
 
-    /** Post a note on an issue. */
-    issueComment: async (number: number, body: string): Promise<string> => {
-      const checkedBody = (await checkPublicText("issue comment", body)).text;
-      const posted = await postBody(deps, "issue comment", checkedBody, {
-        command: (file) => cmds.issueCommentCmd(forge, number, file),
-        map: (stdout) => stdout,
-        replyField: "body",
-        readStored: () => readStoredCommentRows(forge, readRun, "issue", number),
-      });
-      return unwritten("issue comment", posted.mapped);
+    issueComment,
+
+    /** Close an issue, posting the optional comment through the same writer. */
+    issueClose: async (number: number, comment?: string): Promise<void> => {
+      if (comment !== undefined) await issueComment(number, comment);
+      await run(cmds.issueCloseCmd(forge, number), () => undefined);
     },
 
     /**

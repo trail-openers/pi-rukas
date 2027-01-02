@@ -34,6 +34,9 @@ async function main() {
     assert(cmd.startsWith("gh issue view 42"), `got ${cmd}`);
     assert(cmd.includes("--json number,title,body,state,url"), "missing --json fields");
   });
+  await check("issueCloseCmd closes an issue", () => {
+    assert(forgeCommands.issueCloseCmd("github", 42) === "gh issue close 42", "close command");
+  });
   await check("issueEditCmd uses --body-file", () => {
     const cmd = forgeCommands.issueEditCmd("github", 42, "/tmp/x/body.md");
     assert(cmd.includes("--body-file /tmp/x/body.md"), `got ${cmd}`);
@@ -226,6 +229,22 @@ async function main() {
       assert(issue.labels.length === 1 && issue.labels[0].name === "bug", "labels");
       assert(issue.author === "dev", `author ${issue.author}`);
       assert(calls.length === 1 && calls[0]!.includes("--json"), "cmd shape");
+    });
+  }
+
+  {
+    const { fn, calls } = mkExec({
+      "gh issue comment 42": { stdout: "https://github.com/acme/widget/issues/42#issuecomment-9\n" },
+      "gh issue view 42 --json comments": {
+        stdout: JSON.stringify({ comments: [{ id: 9, body: "closing" }] }),
+      },
+      "gh issue close 42": { stdout: "" },
+    });
+    const forge = createForge(det, { execFn: fn });
+    await check("issueClose posts its optional comment and closes", async () => {
+      await forge.issueClose(42, "closing");
+      assert(calls.some((c) => c.includes("gh issue comment 42")), "comment command");
+      assert(calls.some((c) => c.includes("gh issue close 42")), "close command");
     });
   }
 

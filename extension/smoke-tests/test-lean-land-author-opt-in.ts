@@ -100,6 +100,10 @@ async function landWithRepo(
       calls.push(call);
     },
     stateAfter: async () => "MERGED",
+    mergeCommitAfter: async () => "d".repeat(40),
+    prAssociationAfter: async () => issue,
+    issueState: async () => "CLOSED",
+    closeIssue: async () => {},
     changedPaths: async () => ({ ok: true, paths: ["src/a.ts"], mainline: "main" }),
     loadConfig: async () => ({ autoMerge: true }),
   } satisfies Partial<LandDeps>;

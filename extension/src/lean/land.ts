@@ -34,13 +34,20 @@
  * The result is READ BACK: `merged` is a claim about the forge, not about the
  * call's return value. If the merge cannot be performed exactly and confirmed,
  * this step returns `refused` — never an approximation (no unpinned merge, no
- * method guess, no fallback).
+ * method guess, no fallback). Only then does it read the issue and close an
+ * open one. The forge channel posts a dedupe-marked comment naming the PR and
+ * merge commit; the host channel deliberately closes without posting. If the
+ * merge commit is unreadable on the forge channel, the issue stays open and
+ * the backstop is retryable. A backstop failure is recorded on the merged
+ * outcome, never turned into a refusal.
  */
 import { isFullCommitSha } from "../commit-sha.ts";
+import type { IssueState } from "../forge-types.ts";
 import { leanDirectLandEnabled } from "../lean-direct-land-switch.ts";
 import { landableHead } from "../lean-direct-land.ts";
 import { landGrant, landHold, otherTarget, sourceProblem } from "../lean-land-grant.ts";
 import { heldForReview, landReviewRefusal } from "../lean-land-review.ts";
+import { handoffChannel } from "../work-driver-handoff-channel.ts";
 import type { MergeEvidence } from "../work-driver-merge-evidence.ts";
 import { authorFromRead, evidenceAuthorRead } from "./../merge-guard-author.ts";
 import type { HandlerCtx } from "./engine.ts";
@@ -48,10 +55,12 @@ import type { LandDeps } from "./land-deps.ts";
 import { prNumberFromLog } from "./review-log.ts";
 import { specifyBranch } from "./specify-tree.ts";
 import type { Outcome } from "./state.ts";
+import { oneLine } from "./text-fence.ts";
 
 /** How often, and how many more times, a forge that is still working out mergeability is asked: 2 minutes. */
 const UNKNOWN_WAIT_MS = 5_000;
 const UNKNOWN_READS = 24;
+const NO_OPEN_PR = "no open PR: the one this run published is closed or gone";
 
 /**
  * The run's PR as the forge holds it now, or why it is not the verified head in a mergeable state. `waits`
@@ -64,8 +73,7 @@ async function verifiedPr(
 ): Promise<{ number: number; ev: MergeEvidence; waits?: string } | { why: string }> {
   const { repoRoot } = ctx;
   const number = await deps.openPr(repoRoot, prNumberFromLog(ctx.steps));
-  if (number === undefined)
-    return { why: "no open PR: the one this run published is closed or gone" };
+  if (number === undefined) return { why: NO_OPEN_PR };
   let ev = await deps.evidence(repoRoot, number);
   // UNKNOWN is no answer: the forge works mergeability out anew each time the target branch moves, which
   // another run's merge does seconds before this one. Asked again until it says something.
@@ -109,6 +117,74 @@ async function verifiedPr(
   return { number, ev };
 }
 
+/** A bounded, single-line reason for the durable close disclosure. */
+function closeError(err: unknown): string {
+  return oneLine(String((err as Error)?.message ?? err), 300);
+}
+
+type IssueCloseField = Pick<Outcome, "issueClose" | "issueCloseReason">;
+
+function issueCloseFailed(reason: string): IssueCloseField {
+  return { issueClose: "close-failed", issueCloseReason: reason };
+}
+
+/** The issue backstop, outside the merge's refusal path: once MERGED, a failed
+ * read or close is disclosure, never a reason to call the completed merge refused. */
+async function issueCloseOutcome(
+  ctx: HandlerCtx,
+  deps: LandDeps,
+  prNumber: number,
+): Promise<IssueCloseField> {
+  let associated: number | undefined;
+  try {
+    associated = await deps.prAssociationAfter(ctx.repoRoot, prNumber);
+  } catch (err) {
+    return issueCloseFailed(
+      `could not verify the issue association for PR #${String(prNumber)}: ${closeError(err)}`,
+    );
+  }
+  if (associated !== ctx.issue)
+    return issueCloseFailed(
+      `PR #${String(prNumber)} is not verifiably associated with issue #${String(ctx.issue)}; the issue backstop was skipped`,
+    );
+
+  let state: IssueState | undefined;
+  try {
+    state = await deps.issueState(ctx.repoRoot, ctx.issue);
+  } catch (err) {
+    return issueCloseFailed(`could not read issue #${String(ctx.issue)}: ${closeError(err)}`);
+  }
+  if (state === "CLOSED") return { issueClose: "closed-by-keyword" };
+  if (state !== "OPEN")
+    return issueCloseFailed(
+      `issue #${String(ctx.issue)} reported an unreadable state: ${oneLine(String(state), 80)}`,
+    );
+
+  let comment: string | undefined;
+  if (handoffChannel() !== "host") {
+    let mergeCommit: string | undefined;
+    try {
+      mergeCommit = await deps.mergeCommitAfter(ctx.repoRoot, prNumber);
+    } catch (err) {
+      return issueCloseFailed(
+        `could not read merge commit for PR #${String(prNumber)}: ${closeError(err)}; issue left open for retry`,
+      );
+    }
+    if (mergeCommit === undefined || !isFullCommitSha(mergeCommit))
+      return issueCloseFailed(
+        `could not read merge commit for PR #${String(prNumber)}: forge reported ${oneLine(String(mergeCommit), 80)}; issue left open for retry`,
+      );
+    const marker = `<!-- pi-rukas:land-closed issue=${String(ctx.issue)} pr=${String(prNumber)} commit=${mergeCommit} -->`;
+    comment = `${marker}\nClosed by lean: PR #${String(prNumber)} merged at merge commit ${mergeCommit}.`;
+  }
+  try {
+    await deps.closeIssue(ctx.repoRoot, ctx.issue, comment);
+  } catch (err) {
+    return issueCloseFailed(`could not close issue #${String(ctx.issue)}: ${closeError(err)}`);
+  }
+  return { issueClose: "closed-by-landing" };
+}
+
 /** The `land` step. Returns `merged` | `refused`; never throws. */
 export async function landOutcome(ctx: HandlerCtx, deps: LandDeps): Promise<Outcome> {
   const refuse = (why: string): Outcome => ({
@@ -139,12 +215,47 @@ export async function landOutcome(ctx: HandlerCtx, deps: LandDeps): Promise<Outc
     return leave([pr.waits, grant.why, target].filter((why) => why !== undefined).join("; "));
   }
 
+  const merged = async (number: number): Promise<Outcome> => {
+    const issueClose = await issueCloseOutcome(ctx, deps, number).catch((err: unknown) =>
+      issueCloseFailed(`could not close issue #${String(ctx.issue)}: ${closeError(err)}`),
+    );
+    return {
+      kind: "merged",
+      reason: `merged PR #${String(number)} at ${head.slice(0, 12)} — ${grant.why}`,
+      ...issueClose,
+    };
+  };
+
   const unreviewed = landReviewRefusal(ctx.steps, head);
   if (unreviewed !== undefined)
     return heldForReview(deps, ctx.repoRoot, prNumberFromLog(ctx.steps), unreviewed);
   try {
     const pr = await verifiedPr(deps, ctx, head);
-    if ("why" in pr) return refuse(pr.why);
+    if ("why" in pr) {
+      // A previous attempt may have merged before its issue backstop failed. Retry
+      // only that backstop when the merged PR still names the verified head.
+      if (pr.why === NO_OPEN_PR && deps.mergedPr !== undefined) {
+        const mergedPrRead = await deps.mergedPr(ctx.repoRoot, prNumberFromLog(ctx.steps)).then(
+          (pr) => ({ ok: true as const, pr }),
+          (err: unknown) => ({ ok: false as const, err }),
+        );
+        if (!mergedPrRead.ok)
+          return refuse(`could not read the recorded merged PR — ${closeError(mergedPrRead.err)}`);
+        const mergedPr = mergedPrRead.pr;
+        if (mergedPr !== undefined) {
+          const mergedHead = mergedPr.headRefOid;
+          if (mergedHead === head) return merged(mergedPr.number);
+          if (mergedHead === undefined || !isFullCommitSha(mergedHead))
+            return refuse(
+              `the merged PR #${String(mergedPr.number)} gave no full head OID to verify against the verified head`,
+            );
+          return refuse(
+            `the merged PR head ${mergedHead.slice(0, 12)} is not the verified head ${head.slice(0, 12)}`,
+          );
+        }
+      }
+      return refuse(pr.why);
+    }
     // A grant permits a merge the forge would do, not one it blocks.
     if (pr.waits !== undefined) {
       const target = await otherTarget(ctx, branch, head, pr.ev, deps);
@@ -186,10 +297,7 @@ export async function landOutcome(ctx: HandlerCtx, deps: LandDeps): Promise<Outc
     const after = await deps.stateAfter(ctx.repoRoot, number);
     if (after !== "MERGED")
       return refuse(`the PR reports ${String(after)} after the merge, not MERGED`);
-    return {
-      kind: "merged",
-      reason: `merged PR #${String(number)} at ${head.slice(0, 12)} — ${grant.why}`,
-    };
+    return merged(number);
   } catch (err) {
     return refuse(`the forge refused the pinned merge — ${(err as Error)?.message ?? String(err)}`);
   }

@@ -24,6 +24,7 @@
  *       the step off the review ledger
  */
 
+import { prCreateCmd } from "../src/forge-commands-pr.ts";
 import { publishBody } from "../src/lean/publish-body.ts";
 import type { PublishBodyInput } from "../src/lean/publish-body.ts";
 import type { PiSpec } from "../src/lean/spec.ts";
@@ -84,6 +85,30 @@ function bodyOf(o: Omit<Partial<PublishBodyInput>, "spec"> & { spec: PiSpec }): 
     head: "b".repeat(40),
     ...o,
   });
+}
+
+// --------------------------------------------- closing keyword / forge transport
+for (const draft of [true, false]) {
+  const body = bodyOf({ spec: spec("test"), draft, specBlock: "```text\nspec\n```" });
+  const ls = lines(body);
+  assert(
+    ls.filter((line) => line === "Closes #1").length === 1 &&
+      ls.indexOf("Closes #1") < ls.indexOf("## Acceptance criteria") &&
+      ls.indexOf("Closes #1") < ls.indexOf("```text"),
+    `publishBody keeps one standalone Closes #1 above the criteria and spec block (draft=${draft})`,
+  );
+}
+for (const forge of ["github", "gitlab"] as const) {
+  const body = bodyOf({ spec: spec("test") });
+  const created = prCreateCmd(forge, "title", "lean/issue-1", body);
+  const sent =
+    forge === "gitlab"
+      ? created.argv?.[created.argv.indexOf("-d") + 1]
+      : body;
+  assert(
+    sent?.split("\n").filter((line) => line === "Closes #1").length === 1,
+    `${forge} MR/PR create carries the standalone Closes #1 line`,
+  );
 }
 
 // ------------------------------------------------------ (a) text-fence's guarantees

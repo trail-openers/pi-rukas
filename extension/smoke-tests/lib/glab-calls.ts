@@ -119,6 +119,7 @@ const CALLS: GlabCall[] = [
   { name: "mr checks (api)", key: "api", argv: argvOf(cmds.prChecksCmd("gitlab", 17)) },
   { name: "mr approvals (api)", key: "api", argv: argvOf(cmds.prReviewsCmd("gitlab", 17)) },
   { name: "issue view", key: "issue view", argv: argvOf(cmds.issueViewCmd("gitlab", 42)) },
+  { name: "issue close", key: "issue close", argv: argvOf(cmds.issueCloseCmd("gitlab", 42)) },
   {
     name: "issue create",
     key: "issue create",

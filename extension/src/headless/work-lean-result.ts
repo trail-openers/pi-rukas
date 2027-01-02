@@ -12,7 +12,7 @@
  * supposed to be comparable against. This module is the projection that lets
  * it keep one: the same field names, the same meanings, exactly one issue.
  *
- * The fields with no counterpart in `work` are `prState` and `reviewComplete`. Exit 10 covers every lean run that reaches `publish` and does
+ * The fields with no counterpart in `work` are `prState`, `reviewComplete` and the landing's `issueClose`/`issueCloseReason` disclosures. Exit 10 covers every lean run that reaches `publish` and does
  * not merge, because the handback is one exit code for many causes: a green PR
  * waiting for a merge, a ready PR whose review judged no further lens, a draft
  * behind unverified bytes, a gate that refused to certify the head, and a run that
