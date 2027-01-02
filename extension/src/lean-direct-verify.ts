@@ -1,5 +1,10 @@
 import { existsSync } from "node:fs";
 import { execp } from "./exec.ts";
+import {
+  directBaselineExcuse,
+  directRosterBaseline,
+  tierOutputStream,
+} from "./lean-direct-baseline.ts";
 import { commandLeg } from "./lean-direct-command.ts";
 /**
  * lean-direct-verify — the DIRECT head's own gate, recorded as TELEMETRY and never as a gate.
@@ -34,7 +39,7 @@ import {
   NEWLY_FAILING_MAX,
 } from "./lean-direct-fields.ts";
 import { gateClock } from "./lean-direct-gate-wall.ts";
-import { directReason } from "./lean-direct-reason.ts";
+import { directLegReason, directReason, directVerdictOf } from "./lean-direct-reason.ts";
 import { legLedger, resetGateTree } from "./lean-direct-tree.ts";
 import { ROSTER_NO_PASS, passedNothing } from "./lean-roster-no-pass.ts";
 import { UNPREPARED_GATE, detectedNote } from "./lean-unprepared.ts";
@@ -48,10 +53,10 @@ import {
   specifyBranch,
   specifyWorktreePath,
 } from "./lean/specify-tree.ts";
-import type { ProjectRosterRecord } from "./lean/state-outcome-maps.ts";
+import type { PreexistingTierRecord, ProjectRosterRecord } from "./lean/state-outcome-maps.ts";
 import { rosterNewlyFailing } from "./lean/state-outcome-maps.ts";
 import { tierTimeoutMs } from "./lean/tier-minutes.ts";
-import { confirmTierRedFrom, probeTierAtBase } from "./lean/verify-baseline.ts";
+import { confirmTierRedFrom, probeTierAtBase, tierExitCode } from "./lean/verify-baseline.ts";
 import type { VerifyDeps } from "./lean/verify-deps.ts";
 import { commandsFailedAsExecuted, specCriteriaFor } from "./lean/verify-reads.ts";
 import { buildProjectRoster } from "./lean/verify-roster.ts";
@@ -88,6 +93,8 @@ export interface DirectVerify extends DirectVerifyMeasures {
   newlyFailing?: string[];
   /** {@link NEWLY_FAILING_MAX} cut {@link newlyFailing}. */
   newlyFailingTruncated?: boolean;
+  /** Legs whose red was excused because every head failure also appeared at the base. */
+  preexistingFailures?: Record<string, PreexistingTierRecord>;
   /**
    * The FIRST project tier the gate judged red at this head and green at the run's base — the run's own
    * tier break, with the tail that says what it died of. A tier runs no per-test report, so the roster
@@ -123,15 +130,15 @@ export interface DirectVerifyCtx {
 }
 
 /** One leg's answer: `undefined` passed, `judged` failed the work, `refused` declined to grade. */
-type Leg = { name: string } & (
-  | { kind: "pass" }
+type Leg = { name: string; disclosure?: string } & (
+  | { kind: "pass"; reason?: string }
   | { kind: "judged"; reason: string }
   | { kind: "refused"; reason: string }
 );
 
 /** Why a leg declined to grade, in its own words. */
-function refused(name: string, reason: string): Leg {
-  return { name, kind: "refused", reason };
+function refused(name: string, reason: string, disclosure?: string): Leg {
+  return { name, kind: "refused", reason, ...(disclosure === undefined ? {} : { disclosure }) };
 }
 
 /**
@@ -237,6 +244,7 @@ export async function directVerifyOutcome(
   if (unsound !== undefined) return refusal(`toolchain canary: ${unsound}`, head);
 
   const legs: Leg[] = [];
+  const preexistingFailures = Object.create(null) as Record<string, PreexistingTierRecord>;
   // The FIRST tier the base excuses — the round's brief leads with its tail, and a later tier never
   // displaces the one that broke first.
   let tierRed: DirectVerify["tierRed"];
@@ -271,16 +279,30 @@ export async function directVerifyOutcome(
       status: "none" as const,
       reason: (err as Error)?.message ?? String(err),
     }));
+    const rosterBaseline = directRosterBaseline(built, config.verify.roster ?? config.verify.test);
+    const rosterDisclosure = rosterBaseline.reason;
+    const rosterLegDisclosure =
+      rosterBaseline.problem === undefined && rosterDisclosure !== ""
+        ? rosterDisclosure
+        : undefined;
+    if (rosterBaseline.record !== undefined) preexistingFailures.roster = rosterBaseline.record;
     if (built.status === "roster") {
       roster = built.record;
       if (built.unstable !== undefined)
         unstable = `failed once and passed when the same head was run again: ${built.unstable}; `;
       own = rosterNewlyFailing(roster);
-      // Every head test failed and the base excused each one: no test judged the head.
+      // Every head test failed and the base excused each one: no test judged the head. An
+      // undisclosable shared id refuses the excuse instead of becoming an undisclosed green.
       legs.push(
-        passedNothing(roster.passed)
-          ? refused("project roster", ROSTER_NO_PASS)
-          : { name: "project roster", kind: "pass" },
+        rosterBaseline.problem !== undefined
+          ? { name: "project roster", kind: "judged", reason: rosterDisclosure }
+          : passedNothing(roster.passed)
+            ? refused("project roster", ROSTER_NO_PASS, rosterLegDisclosure)
+            : {
+                name: "project roster",
+                kind: "pass",
+                ...(rosterLegDisclosure === undefined ? {} : { reason: rosterLegDisclosure }),
+              },
       );
       // A roster that passed nothing covers nothing, whatever its exit, so `full` is still judged.
       if (passedNothing(roster.passed)) fullSatisfiedBy = undefined;
@@ -293,8 +315,14 @@ export async function directVerifyOutcome(
       }
       // A cap-skipped head with no passing witness keeps the existing no-pass refusal.
       if (built.record?.baseSkipped === true && passedNothing(built.record.passed))
-        legs.push(refused("project roster", ROSTER_NO_PASS));
-      else legs.push({ name: "project roster", kind: "judged", reason: built.reason });
+        legs.push(refused("project roster", ROSTER_NO_PASS, rosterLegDisclosure));
+      else
+        legs.push({
+          name: "project roster",
+          kind: "judged",
+          reason: `${built.reason}${rosterBaseline.problem !== undefined && rosterDisclosure !== "" ? `\n${rosterDisclosure}` : ""}`,
+          ...(rosterLegDisclosure === undefined ? {} : { disclosure: rosterLegDisclosure }),
+        });
     } else if (left() <= 0) legs.push(wallLeg("project roster", built.reason));
     else legs.push(refused("project roster", built.reason));
   }
@@ -373,9 +401,31 @@ export async function directVerifyOutcome(
     if (probe.status === "green") {
       legs.push({ name: `verify.${name}`, kind: "judged", reason: one.reason });
       tierRed ??= { name, reason: one.reason };
+    } else {
+      const excuse = directBaselineExcuse({
+        tierName: name,
+        cmd,
+        baseSha: ctx.run.baseSha,
+        probe,
+        headExitCodes: [one.exitCode, tierExitCode(rerun.ran)],
+        headStream: tierOutputStream(rerun.ran),
+        headStreams: [one.stream ?? "", tierOutputStream(rerun.ran)],
+        baseStream: probe.stream,
+        headRoot: wt,
+        repoRoot,
+        issue,
+      });
+      if (excuse.kind === "refused") {
+        legs.push({
+          name: `verify.${name}`,
+          kind: "judged",
+          reason: `${one.reason}; base excuse refused: ${excuse.why}`,
+        });
+      } else {
+        preexistingFailures[name] = excuse.record;
+        legs.push({ name: `verify.${name}`, kind: "pass", reason: excuse.reason });
+      }
     }
-    // Red at the base too: the mainline authored it. Disclosed by the reason, excused as a verdict.
-    else legs.push({ name: `verify.${name}`, kind: "pass" });
   }
 
   // The `command` tier, over the same reader the ordinary gate uses and recorded in the same two maps
@@ -408,13 +458,18 @@ export async function directVerifyOutcome(
     else if (failed.kind === "infra") legs.push(refused("command criteria", String(failed.reason)));
   }
 
-  const verdict = verdictOf(legs);
+  const verdict = directVerdictOf(legs);
   const note = found === undefined ? "" : detectedNote(found.from, verdict, roster);
+  const hasPreexisting = Object.keys(preexistingFailures).length > 0;
   return answer({
     verdict,
     verifiedHead: head,
-    reason: directReason(reasonOf(legs, head, unstable, fullSatisfiedBy) + note),
+    reason: directReason(
+      directLegReason(legs, head, unstable, fullSatisfiedBy) + (note === "" ? "" : `\n${note}`),
+      hasPreexisting,
+    ),
     ...(roster === undefined ? {} : { projectRoster: roster }),
+    ...(hasPreexisting ? { preexistingFailures } : {}),
     ...(own === undefined || own.length === 0
       ? {}
       : {
@@ -431,36 +486,6 @@ export async function directVerifyOutcome(
       ? {}
       : { commandNotRunnable: { ...commands.notRunnable } }),
   });
-}
-
-/** A judgement outranks a refusal, and any answer outranks silence. */
-function verdictOf(legs: Leg[]): DirectVerify["verdict"] {
-  if (legs.some((l) => l.kind === "judged")) return "red";
-  return legs.some((l) => l.kind === "refused") ? "unknown" : "green";
-}
-
-/** What the reason says, first so no clip cuts it, when `verify.full` was not run. */
-const FULL_SKIPPED = {
-  identical: "verify.full was not run: the roster's green head run was the same command; ",
-  covering:
-    "verify.full was not run: the roster's green head run, a different command over the whole tree, covered its tests; ",
-};
-
-/** The legs' own words, each named by the leg that spoke, after the skip of `full` if there was one. */
-function reasonOf(
-  legs: Leg[],
-  head: string,
-  unstable: string,
-  skipped?: keyof typeof FULL_SKIPPED,
-): string {
-  const note = unstable + (skipped === undefined ? "" : FULL_SKIPPED[skipped]);
-  const said = legs
-    .filter((l) => l.kind !== "pass")
-    .map((l) => `${l.name}: ${l.reason}`)
-    .join(" | ");
-  return said === ""
-    ? `direct verify (telemetry only): ${note}no frozen contract, and every leg that ran passed at ${head}`
-    : `direct verify (telemetry only): ${note}${said}`;
 }
 
 /** The direct gate's dependencies in production form: the same wiring `verifyDeps()` builds. */

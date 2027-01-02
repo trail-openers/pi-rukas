@@ -16,16 +16,24 @@
  */
 import { isFullCommitSha } from "./commit-sha.ts";
 import {
+  DIRECT_TIER_NAME_CAP,
+  buildDirectPreexisting,
+  directPreexistingProblem,
+} from "./lean-direct-preexisting.ts";
+import {
+  type PreexistingTierRecord,
   ROSTER_PATH_MAX_CHARS,
   commandCriteriaProblem,
   commandNotRunnableProblem,
+  reasonNamesEveryFailure,
   validatedCommandCriteria,
   validatedCommandNotRunnable,
 } from "./lean/state-outcome-maps.ts";
+export { DIRECT_TIER_NAME_CAP } from "./lean-direct-preexisting.ts";
 /** What the direct gate's telemetry may claim. Anything else is refused on load. */
 const VERDICTS: readonly string[] = ["green", "red", "unknown"];
 
-/** The longest reason the record carries; the gate clips its own prose, this is the outer bound. */
+/** The default reason bound; a complete disclosure may exceed it only when every name is present. */
 export const DIRECT_VERIFY_REASON_CAP = 1200;
 
 /**
@@ -34,10 +42,6 @@ export const DIRECT_VERIFY_REASON_CAP = 1200;
  * {@link DirectVerifyRecord.newlyFailingTruncated} rather than passing a partial set off as the whole one.
  */
 export const NEWLY_FAILING_MAX = 25;
-
-/** How long a tier's name may read. The project's config names the tier, not a runner, and the brief
- *  prints it inline. */
-export const DIRECT_TIER_NAME_CAP = 60;
 
 /** The proof findings one repair round may be briefed with. */
 export const PROOF_BLOCKING_MAX = 6;
@@ -113,8 +117,14 @@ export function directVerifyProblem(value: unknown): string | undefined {
   // required rather than carried when absent: the commit the legs ran at, and the words they said.
   if (typeof v.reason !== "string" || v.reason.trim() === "")
     return "outcome directVerify.reason must be a non-empty string";
-  if (v.reason.length > DIRECT_VERIFY_REASON_CAP)
+  const preexistingProblem = directPreexistingProblem(v.preexistingFailures);
+  if (preexistingProblem !== undefined) return preexistingProblem;
+  const disclosureComplete =
+    v.preexistingFailures === undefined || reasonNamesEveryFailure(v.reason, v.preexistingFailures);
+  if (v.reason.length > DIRECT_VERIFY_REASON_CAP && !disclosureComplete)
     return `outcome directVerify.reason must be at most ${String(DIRECT_VERIFY_REASON_CAP)} characters`;
+  if (v.preexistingFailures !== undefined && !disclosureComplete)
+    return "outcome directVerify.reason must name every pre-existing failure";
   if (v.verdict !== "unknown" && v.verifiedHead === undefined)
     return "outcome directVerify must name the commit it judged on a green or a red";
   for (const flag of ["fullSatisfied", "baseSkipped"])
@@ -314,8 +324,29 @@ export function directMovedField(oc: Record<string, unknown>): { directMoved?: D
 /** The direct gate's telemetry, rebuilt from the fields its rules admitted. */
 export function buildDirectVerify(value: unknown): DirectVerifyRecord {
   const v = value as Record<string, unknown>;
+  const disclosureProblem = directPreexistingProblem(v.preexistingFailures);
+  const disclosureComplete =
+    v.preexistingFailures === undefined ||
+    (typeof v.reason === "string" && reasonNamesEveryFailure(v.reason, v.preexistingFailures));
+  if (
+    v.preexistingFailures !== undefined &&
+    (disclosureProblem !== undefined || !disclosureComplete)
+  ) {
+    // Never turn an undisclosed excuse into an unqualified green by dropping its invalid field.
+    const verifiedHead =
+      typeof v.verifiedHead === "string" && isFullCommitSha(v.verifiedHead)
+        ? v.verifiedHead
+        : undefined;
+    return {
+      verdict: verifiedHead === undefined ? "unknown" : "red",
+      ...(verifiedHead === undefined ? {} : { verifiedHead }),
+      reason:
+        "direct verify (telemetry only): pre-existing failure disclosure refused; the leg remains red",
+    };
+  }
   // The gate hands over its full roster; the record keeps the compact one.
   const roster = directRoster(v.roster ?? v.projectRoster);
+  const preexisting = buildDirectPreexisting(v.preexistingFailures);
   return {
     verdict: v.verdict as DirectVerifyRecord["verdict"],
     ...(typeof v.verifiedHead === "string" ? { verifiedHead: v.verifiedHead } : {}),
@@ -349,6 +380,7 @@ export function buildDirectVerify(value: unknown): DirectVerifyRecord {
     ...(v.commandNotRunnable === undefined
       ? {}
       : { commandNotRunnable: validatedCommandNotRunnable(v.commandNotRunnable) }),
+    ...(preexisting === undefined ? {} : { preexistingFailures: preexisting }),
     ...(roster === undefined ? {} : { roster }),
     // A flag nobody can read is a cut: it can only withhold the certificate.
     ...(v.wallCut === undefined || v.wallCut === false ? {} : { wallCut: true }),
@@ -398,6 +430,8 @@ export interface DirectVerifyRecord extends DirectVerifyMeasures {
   newlyFailing?: string[];
   /** {@link NEWLY_FAILING_MAX} cut the list, so the brief says so rather than implying it is complete. */
   newlyFailingTruncated?: boolean;
+  /** Legs whose red was excused because every head failure also appeared at the base. */
+  preexistingFailures?: Record<string, PreexistingTierRecord>;
   /**
    * The FIRST project tier the gate judged red at this head and green at the base — the run's own tier
    * break, with the tail that says what it died of. A tier runs no per-test report, so the roster can

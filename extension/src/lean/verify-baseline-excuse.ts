@@ -249,8 +249,8 @@ export function baselineExcuse(opts: {
     if (baseOnly !== undefined)
       return { kind: "refused", why: `the base printed a line the head did not: ${baseOnly}` };
   }
-  // The excuse names only failures the classifier could read, and it refuses a name the step log could
-  // not hold (a control character) while the refusal is still cheap, rather than let it fail the run file.
+  // Only failures the classifier read are disclosure names. Every other line still participates in
+  // the whole-line comparison above, so a head-only unread line refuses without publishing raw output.
   const matched = failureLinesOf(headStream)
     .map((line) => stripRoot(line, headRoot))
     .filter((line) => line.length > 0);
