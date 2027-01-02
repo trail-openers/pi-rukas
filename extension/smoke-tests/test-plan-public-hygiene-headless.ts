@@ -77,20 +77,6 @@ assert(
   first.code === 12 && !first.title.includes(home) && !first.spec.includes(home),
   "the headless dry run shows scrubbed bytes",
 );
-const session = await readSession(dir, first.id);
-if (typeof session === "object" && session.shown) {
-  const rawTitle = first.title.replaceAll("<home>", home);
-  const rawSpec = first.spec.replaceAll("<home>", home);
-  await writeSession(dir, {
-    ...session,
-    shown: {
-      ...session.shown,
-      title: rawTitle,
-      spec: rawSpec,
-      digest: reviewedDigestOf(rawTitle, rawSpec, { provenance: sessionProvenance(first.id) }),
-    },
-  });
-}
 const confirmed = await runVerb(
   "plan",
   ["--resume", first.id, "--confirm", "--json"],
@@ -99,7 +85,37 @@ const confirmed = await runVerb(
 assert(confirmed.code === 0 && created.length === 1, "headless confirm files once");
 assert(
   created[0]?.title === first.title && created[0]?.body === first.spec,
-  "headless confirm re-scrubs the shown bytes before filing",
+  "headless confirm files the exact scrubbed bytes it showed and digested",
+);
+
+created.length = 0;
+const changed = await start();
+const changedSession = await readSession(dir, changed.id);
+if (typeof changedSession === "object" && changedSession.shown) {
+  const rawTitle = changed.title.replaceAll("<home>", home);
+  const rawSpec = changed.spec.replaceAll("<home>", home);
+  await writeSession(dir, {
+    ...changedSession,
+    shown: {
+      ...changedSession.shown,
+      title: rawTitle,
+      spec: rawSpec,
+      digest: reviewedDigestOf(rawTitle, rawSpec, {
+        provenance: sessionProvenance(changed.id),
+      }),
+    },
+  });
+}
+const changedConfirm = await runVerb(
+  "plan",
+  ["--resume", changed.id, "--confirm", "--json"],
+  await FILING_ROOT,
+);
+assert(
+  changedConfirm.code === 40 &&
+    (changedConfirm.doc.error as { code?: string } | undefined)?.code === "shown-plan-changed" &&
+    created.length === 0,
+  "headless confirm refuses changed bytes instead of filing them under the raw digest",
 );
 
 angleText = "the tool registers";
@@ -113,7 +129,7 @@ if (typeof secondSession === "object" && secondSession.shown) {
     shown: {
       ...secondSession.shown,
       spec: rawSpec,
-      digest: reviewedDigestOf(second.title, rawSpec, { provenance: sessionProvenance(second.id) }),
+      digest: "not-the-raw-digest",
     },
   });
 }

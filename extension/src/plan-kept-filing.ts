@@ -46,6 +46,7 @@ import {
   planTitle,
 } from "./plan-types.ts";
 import { homePathPublicTextFailure, preparePlanText } from "./plan-validate.ts";
+import { scrubPlanPublicText } from "./public-hygiene-normalise.ts";
 import { trace } from "./trace.ts";
 
 /**
@@ -80,16 +81,11 @@ export async function fileKeptSpec(
   currentTarget?: string,
   repoRoots?: readonly string[],
 ): Promise<PlanResult | undefined> {
-  const title = planTitle(
+  const rawTitle = planTitle(
     input.descriptor,
     classifyPlanType(input.descriptor, input.type),
     input.title,
   );
-  const file = await findKeptSpec(repoRoot, title);
-  if (file === undefined) return undefined;
-  const suffix = planRunSuffix();
-  const kept = await claimKeptSpec(file, title);
-  if (kept === undefined) return undefined;
   const hygiene = {
     repoRoot,
     repoRoots,
@@ -98,6 +94,19 @@ export async function fileKeptSpec(
     provenance: input.provenance,
     original: input.original,
   };
+  // New filings keep the scrubbed title. Fall back to the raw title for rows
+  // written before the scrub, while keeping each lookup an exact-title match.
+  const scrubbedTitle = scrubPlanPublicText(rawTitle, hygiene).text;
+  let lookupTitle = scrubbedTitle;
+  let file = await findKeptSpec(repoRoot, lookupTitle);
+  if (file === undefined && lookupTitle !== rawTitle) {
+    lookupTitle = rawTitle;
+    file = await findKeptSpec(repoRoot, lookupTitle);
+  }
+  if (file === undefined) return undefined;
+  const suffix = planRunSuffix();
+  const kept = await claimKeptSpec(file, lookupTitle);
+  if (kept === undefined) return undefined;
   const prepared = preparePlanText(kept.title, kept.spec, hygiene);
   if (prepared.refused) {
     await restoreKeptSpec(file, kept);
@@ -116,7 +125,7 @@ export async function fileKeptSpec(
   // neither an in-flight sibling nor a confirm arriving after the filing can start a
   // create of its own. A filing that could not write its marker refuses rather than
   // filing unguarded — an unguarded filing is the duplicate this is for.
-  const claim = await openKeptClaim(repoRoot, suffix, filing.title);
+  const claim = await openKeptClaim(repoRoot, suffix, filing.title, rawTitle);
   if (claim === "in-flight") {
     // Nothing was filed and nothing will be by this call, so the bytes go back
     // UNCONSUMED under the name they had: they are claimed, not read-and-deleted, and
@@ -218,8 +227,19 @@ export async function fileKeptSpec(
  */
 type KeptClaim = "claimed" | "in-flight" | "no-marker";
 
-async function openKeptClaim(repoRoot: string, suffix: string, title: string): Promise<KeptClaim> {
-  if (await keptClaimInFlight(repoRoot, title)) return "in-flight";
+async function openKeptClaim(
+  repoRoot: string,
+  suffix: string,
+  title: string,
+  storedTitle?: string,
+): Promise<KeptClaim> {
+  if (
+    (await keptClaimInFlight(repoRoot, title)) ||
+    (storedTitle !== undefined &&
+      storedTitle !== title &&
+      (await keptClaimInFlight(repoRoot, storedTitle)))
+  )
+    return "in-flight";
   const wrote = await writeKeptClaim(repoRoot, suffix, { title, at: new Date().toISOString() });
   if (!wrote) return "no-marker";
   return "claimed";

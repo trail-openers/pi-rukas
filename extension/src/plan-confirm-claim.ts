@@ -1,5 +1,5 @@
 import { type ClaimedDryRun, claimFileableDryRun } from "./plan-filing-claim.ts";
-import type { CacheInputs } from "./plan-investigation-cache.ts";
+import type { CacheInputs, ReviewedDryRun } from "./plan-investigation-cache.ts";
 import { type PlanTextHygiene, preparePlanText, validateFinalSpec } from "./plan-validate.ts";
 import { trace } from "./trace.ts";
 
@@ -16,22 +16,38 @@ export async function claimVerbatim(
   hygiene?: PlanTextHygiene,
 ): Promise<ClaimedDryRun | "home-path-in-public-text" | undefined> {
   let claimed: ClaimedDryRun | undefined;
+  let homeRefused = false;
+  const prepare = (reviewed: ReviewedDryRun) => {
+    const filingHygiene: PlanTextHygiene = {
+      ...hygiene,
+      labels: reviewed.labels ?? hygiene?.labels,
+      provenance: reviewed.provenance ?? hygiene?.provenance,
+    };
+    const prepared = preparePlanText(reviewed.title, reviewed.spec, filingHygiene);
+    if (prepared.refused) {
+      homeRefused = true;
+      return undefined;
+    }
+    return { title: prepared.title, spec: prepared.body };
+  };
   try {
-    claimed = await claimFileableDryRun(cacheDir, inputs, { digest });
-    if (!claimed) return undefined;
+    // The digest covers the scrubbed filing bytes, not the cached raw bytes. A
+    // raw cached plan therefore cannot be filed under its old raw digest.
+    claimed = await claimFileableDryRun(cacheDir, inputs, { digest, prepare });
+    if (!claimed) return homeRefused ? "home-path-in-public-text" : undefined;
+    const prepared = prepare(claimed.reviewed);
+    if (!prepared) {
+      await claimed.release().catch(() => undefined);
+      return "home-path-in-public-text";
+    }
     const filingHygiene: PlanTextHygiene = {
       ...hygiene,
       labels: claimed.reviewed.labels ?? hygiene?.labels,
       provenance: claimed.reviewed.provenance ?? hygiene?.provenance,
     };
-    const prepared = preparePlanText(claimed.reviewed.title, claimed.reviewed.spec, filingHygiene);
-    if (prepared.refused) {
-      await claimed.release().catch(() => undefined);
-      return "home-path-in-public-text";
-    }
     const check = validateFinalSpec(
       prepared.title,
-      prepared.body,
+      prepared.spec,
       inputs.context,
       inputs.original,
       filingHygiene,
@@ -40,7 +56,7 @@ export async function claimVerbatim(
       claimed.reviewed = {
         ...claimed.reviewed,
         title: prepared.title,
-        spec: prepared.body,
+        spec: prepared.spec,
       };
       return claimed;
     }

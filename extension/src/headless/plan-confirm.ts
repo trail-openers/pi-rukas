@@ -56,23 +56,24 @@ export async function confirmPlanTurn(
     template: template?.sha256,
     original: original?.sha256,
   };
-  const digest = reviewedDigestOf(shown.title, shown.spec, digestInput);
-  if (digest !== shown.digest) {
-    return refused("shown-plan-changed", "the recorded plan no longer matches what was shown", {
-      session,
-    });
-  }
   const hygiene = {
     repoRoot: ctx.repoRoot,
     gitCommonDir: await resolvePlanGitCommonDir(ctx.repoRoot),
     provenance: sessionProvenance(s.id),
     original,
   };
+  // Check protected data and scrub before hashing: the digest must authorize
+  // the exact bytes that will be filed, and a home-path refusal comes first.
   const prepared = preparePlanText(shown.title, shown.spec, hygiene);
   if (prepared.refused) return failedOutcome(s, homePathPublicTextFailure());
   const filingTitle = prepared.title;
   const filingSpec = prepared.body;
   const filingDigest = reviewedDigestOf(filingTitle, filingSpec, digestInput);
+  if (filingDigest !== shown.digest) {
+    return refused("shown-plan-changed", "the recorded plan no longer matches what was shown", {
+      session,
+    });
+  }
   const check = validateFinalSpec(
     filingTitle,
     filingSpec,
@@ -95,7 +96,7 @@ export async function confirmPlanTurn(
       });
     }
     const same = search.hits.find((h) => h.title === filingTitle);
-    if (same && (s.filing.digest === filingDigest || s.filing.digest === digest)) {
+    if (same && s.filing.digest === filingDigest) {
       s.shown = { ...shown, title: filingTitle, spec: filingSpec, digest: filingDigest };
       s.filed = {
         url: same.url,

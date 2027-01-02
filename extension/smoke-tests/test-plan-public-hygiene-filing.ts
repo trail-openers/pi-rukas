@@ -6,10 +6,10 @@ import path from "node:path";
 import type { Forge } from "../src/forge.ts";
 import { reviewedDigestOf } from "../src/plan-filing-claim.ts";
 import { setPlanForge } from "../src/plan-filing.ts";
-import { registerPlanTool, type RegisteredPlanTool } from "../src/plan-tool.ts";
 import { fileKeptSpec } from "../src/plan-kept-filing.ts";
-import { writeKeptSpec } from "../src/plan-kept-spec.ts";
+import { writeKeptClaim, writeKeptSpec } from "../src/plan-kept-spec.ts";
 import { renderPlanResult } from "../src/plan-report.ts";
+import { type RegisteredPlanTool, registerPlanTool } from "../src/plan-tool.ts";
 import { classifyPlanType, planTitle } from "../src/plan-types.ts";
 import { withEnv } from "./lib/env-scope.ts";
 import {
@@ -26,7 +26,7 @@ import {
   setPlanDispatch,
 } from "./plan-test-stubs.ts";
 
-const root = mkdtempSync(path.join(process.env.TMPDIR ?? tmpdir(), "plan-hygiene-filing-"));
+const root = mkdtempSync(path.join(process.env.TMPDIR ?? tmpdir(), "p-"));
 const home = path.join(root, "home", "dev");
 mkdirSync(home, { recursive: true });
 let exit = 0;
@@ -70,13 +70,13 @@ await withEnv({ HOME: home, PI_ENSEMBLE_PUBLIC_HYGIENE: "0" }, async () => {
   const created = forgeStub.created[0];
   assert(filed.filed && !!created, "the pipeline files with the hygiene hatch off");
   assert(
-    created?.title === filed.title && created.body === filed.spec,
+    created?.title === filed.title && created?.body === filed.spec,
     "the pipeline's shown, cached and filed title/body are one string",
   );
   assert(
     !created?.title.includes(home) &&
-      !created.body.includes(home) &&
-      created.body.includes("<home>"),
+      !created?.body.includes(home) &&
+      created?.body.includes("<home>"),
     "absolute home paths are scrubbed from the filed title and body",
   );
 
@@ -98,6 +98,45 @@ await withEnv({ HOME: home, PI_ENSEMBLE_PUBLIC_HYGIENE: "0" }, async () => {
   assert(!!dry.reviewedDigest && !dry.filingFailure, "the scrubbed dry run is fileable");
   const rawTitle = dry.title.replaceAll("<home>", home);
   const rawSpec = dry.spec.replaceAll("<home>", home);
+  installPathDispatch();
+  const confirmed = await pipeline({
+    type: "feature",
+    title: rawTitle,
+    reviewedDigest: dry.reviewedDigest,
+  });
+  assert(confirmed.filedFromDryRun !== undefined, "the verbatim confirm takes the cached path");
+  assert(
+    forgeStub.created[0]?.title === dry.title && forgeStub.created[0]?.body === dry.spec,
+    "verbatim confirm files the exact scrubbed bytes it digested",
+  );
+
+  await newPlanCache();
+  installPathDispatch();
+  const cachedDry = await pipeline({ type: "feature", title, dryRun: true });
+  const cachedRawTitle = cachedDry.title.replaceAll("<home>", home);
+  const cachedRawSpec = cachedDry.spec.replaceAll("<home>", home);
+  await mutateEntry((entry) => {
+    if (entry.reviewed) {
+      entry.reviewed.title = cachedRawTitle;
+      entry.reviewed.spec = cachedRawSpec;
+    }
+  });
+  installPathDispatch();
+  const scrubbedConfirm = await pipeline({
+    type: "feature",
+    title: cachedRawTitle,
+    reviewedDigest: cachedDry.reviewedDigest,
+  });
+  assert(
+    scrubbedConfirm.filedFromDryRun !== undefined &&
+      forgeStub.created[0]?.title === cachedDry.title &&
+      forgeStub.created[0]?.body === cachedDry.spec,
+    "verbatim confirm files raw cached bytes only under the scrubbed bytes' digest",
+  );
+
+  await newPlanCache();
+  installPathDispatch();
+  await pipeline({ type: "feature", title, dryRun: true });
   await mutateEntry((entry) => {
     if (entry.reviewed) {
       entry.reviewed.title = rawTitle;
@@ -105,15 +144,14 @@ await withEnv({ HOME: home, PI_ENSEMBLE_PUBLIC_HYGIENE: "0" }, async () => {
     }
   });
   installPathDispatch();
-  const confirmed = await pipeline({
+  const changed = await pipeline({
     type: "feature",
     title: rawTitle,
     reviewedDigest: reviewedDigestOf(rawTitle, rawSpec),
   });
-  assert(confirmed.filedFromDryRun !== undefined, "the verbatim confirm takes the cached path");
   assert(
-    forgeStub.created[0]?.title === dry.title && forgeStub.created[0]?.body === dry.spec,
-    "verbatim confirm re-scrubs cached bytes before filing",
+    !changed.filed && forgeStub.created.length === 0,
+    "verbatim confirm does not file scrubbed bytes under the raw bytes' digest",
   );
 
   for (const [kind, extra] of [
@@ -172,7 +210,8 @@ await withEnv({ HOME: home, PI_ENSEMBLE_PUBLIC_HYGIENE: "0" }, async () => {
   const descriptor = "add a kept-spec hygiene check";
   const input = { descriptor, title: `fix ${home}/notes` };
   const keptRawTitle = planTitle(descriptor, classifyPlanType(descriptor, undefined), input.title);
-  await writeKeptSpec(keptRoot, keptRawTitle, `body ${home}/notes`, "hygiene");
+  const keptScrubbedTitle = keptRawTitle.replaceAll(home, "<home>");
+  await writeKeptSpec(keptRoot, keptScrubbedTitle, "body <home>/notes", "hygiene");
   const keptCreated: { title: string; body: string }[] = [];
   setPlanForge(() =>
     Promise.resolve({
@@ -185,13 +224,26 @@ await withEnv({ HOME: home, PI_ENSEMBLE_PUBLIC_HYGIENE: "0" }, async () => {
   const kept = await fileKeptSpec(input, keptRoot, () => []);
   assert(
     kept?.filed === true && keptCreated.length === 1,
-    "the kept-spec path files scrubbed bytes",
+    "the kept-spec path finds the scrubbed title stored by a normal filing",
   );
   assert(
-    keptCreated[0]?.title === kept.title &&
-      keptCreated[0]?.body === kept.spec &&
+    keptCreated[0]?.title === kept?.title &&
+      keptCreated[0]?.body === kept?.spec &&
       !keptCreated[0]?.body.includes(home),
     "the kept-spec result and forge bytes are the same scrubbed strings",
+  );
+
+  const legacyRoot = mkdtempSync(path.join(root, "kept-legacy-"));
+  await writeKeptSpec(legacyRoot, keptRawTitle, `body ${home}/notes`, "legacy");
+  await writeKeptClaim(legacyRoot, "legacy", {
+    title: keptRawTitle,
+    at: new Date().toISOString(),
+  });
+  keptCreated.length = 0;
+  const legacy = await fileKeptSpec(input, legacyRoot, () => []);
+  assert(
+    legacy?.filed !== true && keptCreated.length === 0,
+    "a legacy raw-title kept row still honours its raw in-flight marker",
   );
 });
 
