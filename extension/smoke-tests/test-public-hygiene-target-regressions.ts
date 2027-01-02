@@ -76,6 +76,15 @@ try {
       "a private repository flag cannot exempt a later public flag target",
     );
 
+    const samePrivate = await guard(
+      `git commit -m "${TERM}" && git commit -m "clean"`,
+      async () => true,
+    );
+    assert(
+      samePrivate === undefined,
+      "two commits to the same private origin keep the private publish exemption",
+    );
+
     const hostname = await guard(
       `gh api repos/acme/widget/issues -f body="${TERM}" --hostname public.example.com`,
       async () => true,

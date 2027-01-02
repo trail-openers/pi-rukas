@@ -1,5 +1,9 @@
 /** Command-wide target safety for commands with more than one publish segment. */
 
+import { quoteWord } from "./bash-redirects.ts";
+import type { Target } from "./public-hygiene-target.ts";
+import type { RepoTarget } from "./public-hygiene-visibility.ts";
+
 const GH_TEXT_VERBS = new Set(["create", "edit", "comment", "review"]);
 const GIT_VALUE_GLOBALS = new Set([
   "-C",
@@ -47,16 +51,45 @@ function publishSegment(words: readonly string[], pushVerb: string | undefined):
   return false;
 }
 
+function isRepoTarget(target: Target): target is RepoTarget {
+  return "owner" in target && "repo" in target;
+}
+
+function sameRepository(a: RepoTarget, b: RepoTarget): boolean {
+  return a.owner === b.owner && a.repo === b.repo && a.host === b.host;
+}
+
 /**
- * A single private answer cannot license every surface in a chain. When more
- * than one publish segment is present, the resolver returns an unknown target
- * instead of choosing the first repository and skipping the whole scan.
+ * Resolve every publish segment before allowing a private answer to exempt the
+ * whole command. Re-quoting one argv at a time reuses the ordinary resolver,
+ * including its remote and flag parsing, instead of guessing target identity
+ * from command text.
  */
-export function multiplePublishSegments(
+export async function resolveMultiplePublishTargets(
   lines: readonly (readonly string[])[],
   pushVerb: string | undefined,
-): { reason: string } | undefined {
-  return lines.filter((words) => publishSegment(words, pushVerb)).length > 1
-    ? { reason: "the command contains more than one publish surface" }
-    : undefined;
+  resolve: (command: string) => Promise<Target>,
+): Promise<Target | undefined> {
+  const commands = lines.filter((words) => words.length > 0);
+  const segments = commands.filter((words) => publishSegment(words, pushVerb));
+  if (segments.length <= 1) return undefined;
+  // A `cd`, remote mutation, or any other intervening command can change the
+  // target between publishes. Only a chain made entirely of publish segments
+  // can share one resolved private answer.
+  if (segments.length !== commands.length) {
+    return { reason: "the command contains more than one publish surface" };
+  }
+  const targets: RepoTarget[] = [];
+  for (const words of segments) {
+    const target = await resolve(words.map((word) => quoteWord(word)).join(" "));
+    if (!isRepoTarget(target)) {
+      return { reason: "the command contains more than one publish surface" };
+    }
+    targets.push(target);
+  }
+  const first = targets[0];
+  if (first !== undefined && targets.every((target) => sameRepository(first, target))) {
+    return first;
+  }
+  return { reason: "the command contains more than one publish surface" };
 }

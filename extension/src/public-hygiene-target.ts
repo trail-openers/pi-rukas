@@ -29,7 +29,7 @@ import { unwrap } from "./bash-destructive-write.ts";
 import { markPushWordsNormalized } from "./bash-redirects.ts";
 import { parseRemoteUrl } from "./forge-detect.ts";
 import { publishCommandLines } from "./public-hygiene-command.ts";
-import { multiplePublishSegments } from "./public-hygiene-multi-publish.ts";
+import { resolveMultiplePublishTargets } from "./public-hygiene-multi-publish.ts";
 import { COMMIT_TREE_VERB } from "./public-hygiene-plumbing.ts";
 import { commandPrefixLength } from "./public-hygiene-prefix.ts";
 import { parsePushUrlTarget, pushRemoteName } from "./public-hygiene-remote.ts";
@@ -344,7 +344,9 @@ export async function resolveCommandTarget(
 ): Promise<Target> {
   let last: UnknownTarget = { reason: "the command names no repository" };
   const lines = publishCommandLines(command, true);
-  const multiple = multiplePublishSegments(lines, opts.pushVerb);
+  const multiple = await resolveMultiplePublishTargets(lines, opts.pushVerb, (command) =>
+    resolveCommandTarget(command, cwd, exec, opts),
+  );
   if (multiple !== undefined) return multiple;
   // One read of a remote URL, through the injected seam when there is one and
   // through git when there is not. `ask` (which turns it into a Target) and
