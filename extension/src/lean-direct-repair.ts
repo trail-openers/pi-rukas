@@ -16,7 +16,12 @@ import {
   projectProtected,
   protectedPromptBlock,
 } from "./lean-direct-prompt.ts";
-import { FIX_ROUND_CUT, fixRoundOutOfTime, repairChildMs } from "./lean-direct-repair-room.ts";
+import {
+  FIX_ROUND_CUT,
+  fixRoundOutOfTime,
+  fixRoundRoomOutOfTime,
+  repairChildMs,
+} from "./lean-direct-repair-room.ts";
 import { directWriteFence } from "./lean-direct-step.ts";
 import type { DirectStepDeps } from "./lean-direct-step.ts";
 import { buildDirectTakenBack } from "./lean-direct-taken-back.ts";
@@ -353,15 +358,16 @@ export async function runDirectRepair(
   // a slip of formatting or a missing field is no reason to spend a whole review and repair on.
   const wasCut = verify.wallCut === true || gateWasCut(verify.reason);
   // Its gate starts after one more child like the repair's and must hold what the gate that just ran took;
-  // a fix round whose gate is cut delivers a head nobody could judge, so the red stands as it is. Every red
-  // the round would take is asked, so a red that used up the time says so in the repair's reason (#3502);
-  // a red the round would take but for its cut says so too.
+  // a fix round whose gate is cut delivers a head nobody could judge, so the red stands as it is. Eligibility
+  // is decided before the older room guard: every eligible red reaches the time check, even when that guard
+  // suppresses the round, so the repair's reason can say why (#3502). The guard still decides routing.
   const fixSkip = directGateFixSkip(verify, false);
-  const fixable = fixSkip === undefined && !wasCut;
+  const roomSkip = fixRoundRoomOutOfTime(ctx);
+  const fixable = roomSkip === undefined && fixSkip === undefined && !wasCut;
   const late =
     fixSkip === undefined
       ? (fixRoundOutOfTime(ctx, verify.legSeconds, repairChildMs(dispatches)) ??
-        (wasCut ? FIX_ROUND_CUT : undefined))
+        (wasCut ? FIX_ROUND_CUT : roomSkip))
       : undefined;
   if (late !== undefined) traceWarn(`lean/direct: ${late}`);
   if (fixable && late === undefined) {

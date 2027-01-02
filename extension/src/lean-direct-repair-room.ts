@@ -159,9 +159,8 @@ export const FIX_ROUND_CUT =
 /**
  * Why a repair's fix round (#3463) cannot finish before the deadline, or `undefined`. Its gate starts
  * after one more child of `child` ms and must hold the wall time of the gate that just ran. A gate that
- * recorded no leg, or legs of no time at all, gives no wall to hold, so the round is refused only when
- * the deadline leaves nothing above the reserve kept for publish and the review after the fix-round child,
- * and that refusal says so too (#3502).
+ * recorded no leg, or legs of no time at all, gives no wall to hold and answers `undefined`: the older
+ * room guard in the repair visit decides that case separately.
  */
 export function fixRoundOutOfTime(
   ctx: HandlerCtx,
@@ -169,11 +168,18 @@ export function fixRoundOutOfTime(
   child: number,
 ): string | undefined {
   const wall = gateWallMs(legSeconds);
-  if (wall !== undefined && wall > 0) return gateShort(ctx, wall, child, "fix round");
+  if (wall === undefined || wall <= 0) return undefined;
+  return gateShort(ctx, wall, child, "fix round");
+}
+
+/**
+ * The older room guard's answer for a fix round, kept separate from the wall check so a gate with no
+ * recorded wall keeps its routing. Its reason is still needed when that guard suppresses the round.
+ */
+export function fixRoundRoomOutOfTime(ctx: HandlerCtx): string | undefined {
   const deadlineMs = ctx.run.deadlineMs;
   if (deadlineMs === undefined) return undefined;
-  const start = ctx.now() + child;
-  const above = deadlineMs - start - directGateReserveMs(deadlineMs, start);
-  if (above > 0) return undefined;
-  return `no fix round: the cycle deadline leaves ${minutes(deadlineMs - ctx.now(), Math.floor)} min, none of it above the time kept for publish and the review`;
+  const now = ctx.now();
+  if (deadlineMs - now - directGateReserveMs(deadlineMs, now) > 0) return undefined;
+  return `no fix round: the cycle deadline leaves ${minutes(deadlineMs - now, Math.floor)} min, none of it above the time kept for publish and the review`;
 }
