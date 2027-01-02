@@ -27,6 +27,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { execp } from "../src/exec.ts";
 import { scanPushRange } from "../src/public-hygiene-push.ts";
+import { traceVerdict } from "../src/public-hygiene-verdict.ts";
 import {
   WITHHELD_NAME,
   judge,
@@ -114,7 +115,20 @@ if (true) {
         });
       const scanned = await ask(secretSource);
       assert(!scanned.scanned, "the unresolvable push source is refused, not passed");
-      reason = scanned.problems[0]?.reason ?? "";
+      assert(
+        !written.join("").includes("BLOCKED"),
+        "a non-terminal scan does not emit a BLOCKED verdict",
+      );
+      const problem = scanned.problems[0];
+      if (problem) {
+        traceVerdict({
+          kind: "unreadable",
+          location: problem.location,
+          length: 0,
+          ...(problem.detail === undefined ? {} : { detail: problem.detail }),
+        });
+      }
+      reason = problem?.reason ?? "";
       // The control run, on an ordinary source: same scan, same refusal shape.
       control = (await ask("a-source-with-no-private-name")).problems[0]?.reason ?? "";
     } finally {
@@ -139,7 +153,7 @@ if (true) {
     // The dangerous surface named: `traceWarn` is ungated stderr, so it has to
     // withhold too — and it is the line that carries `source=` verbatim.
     assert(
-      written.join("").includes("public-hygiene: BLOCKED push source"),
+      written.join("").includes("public-hygiene: BLOCKED publish unreadable"),
       "the ungated trace line for the refusal was actually captured",
     );
     assert(

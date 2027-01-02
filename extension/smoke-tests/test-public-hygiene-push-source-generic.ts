@@ -36,12 +36,14 @@
  * Run: bun run smoke-tests/test-public-hygiene-push-source-generic.ts
  */
 import { rmSync } from "node:fs";
-import { genericCategoryOf, matchDenylist } from "../src/public-denylist.ts";
+import { genericCategoryOf, matchDenylist, parseDenylist } from "../src/public-denylist.ts";
 import {
   WITHHELD_NAME,
   judge,
+  pushSourceDiagnostic,
   pushSourceRefusal,
 } from "../src/public-hygiene-push-source.ts";
+import { traceVerdict } from "../src/public-hygiene-verdict.ts";
 import { withEnv } from "./lib/env-scope.ts";
 import {
   PUSH_VERB,
@@ -90,6 +92,20 @@ const printed = (text: string): string =>
 
 const ORDINARY = "warning: rev-parse printed unexpected text";
 
+/** Drive the same judged detail through the terminal verdict channel. */
+function traceSource(
+  facts: Parameters<typeof pushSourceRefusal>[0],
+  read: Parameters<typeof pushSourceRefusal>[1],
+): void {
+  pushSourceRefusal(facts, read);
+  traceVerdict({
+    kind: "unreadable",
+    location: "push",
+    length: 0,
+    detail: pushSourceDiagnostic(facts, read),
+  });
+}
+
 // ── The generic tier applies on `absent` too (#2700 adversarial round 4).
 //
 // `judge` used to consult only the operator's entries whenever the entries file was
@@ -133,7 +149,7 @@ if (true) {
         return true;
       }) as typeof process.stderr.write;
       try {
-        pushSourceRefusal(
+        traceSource(
           {
             subcommand: "rev-parse",
             flags: ["--verify", "--quiet"],
@@ -150,7 +166,7 @@ if (true) {
       }
       const traceLine = written.join("");
       assert(
-        traceLine.includes("public-hygiene: BLOCKED push source") && !traceLine.includes(text),
+        traceLine.includes("public-hygiene: BLOCKED publish unreadable") && !traceLine.includes(text),
         `and the ungated trace line withholds that ${what} from its own copies of the fragment`,
       );
     }
@@ -227,6 +243,50 @@ if (true) {
     printedOf(unreadable(`warning: rev-parse printed ${TERMS[0]} twice`)) === WITHHELD_NAME,
     "a fragment only the operator's entries would catch is withheld on `unreadable` too",
   );
+}
+
+{
+  const privateCwd = "/srv/private-project/wt";
+  const denylist = { state: "ok" as const, entries: parseDenylist("regex:^private-project$") };
+  const facts: Parameters<typeof pushSourceRefusal>[0] = {
+    subcommand: "rev-parse",
+    flags: ["--verify", "--quiet"],
+    peel: "commit",
+    pushVerb: PUSH_VERB,
+    source: "ordinary-source",
+    cwd: "/tmp/public-tree",
+    denylist,
+    standing: "a push source could not be resolved to a commit",
+  };
+  const read: Parameters<typeof pushSourceRefusal>[1] = {
+    ok: false,
+    kind: "odd-output",
+    problem: "rev-parse failed",
+    git: {
+      flags: ["--verify", "--quiet"],
+      code: 128,
+      killed: false,
+      signal: null,
+      stderr: `fatal: could not read ${privateCwd}`,
+      stdout: "",
+    },
+  };
+  const detail = pushSourceDiagnostic(facts, read);
+  const written: string[] = [];
+  const realWrite = process.stderr.write.bind(process.stderr);
+  process.stderr.write = ((chunk: string | Uint8Array) => {
+    written.push(typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8"));
+    return true;
+  }) as typeof process.stderr.write;
+  try {
+    pushSourceRefusal(facts, read);
+    traceVerdict({ kind: "unreadable", location: "push", length: 0, detail });
+  } finally {
+    process.stderr.write = realWrite;
+  }
+  const terminal = written.join("");
+  assert(terminal.includes("BLOCKED publish unreadable"), "the terminal verdict is traced");
+  assert(!terminal.includes("private-project"), "an anchored path entry cannot leak through git stderr");
 }
 
 rmSync(dir, { recursive: true, force: true });

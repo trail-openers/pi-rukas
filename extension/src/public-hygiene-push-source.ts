@@ -75,7 +75,8 @@ import { genericCategoryOf, matchDenylist } from "./public-denylist.ts";
 import type { DenylistRead } from "./public-denylist.ts";
 import { describeTimeout, isExecTimeout } from "./public-hygiene-read-retry.ts";
 import { HYGIENE_ESCAPE_HATCH } from "./public-hygiene-refusals.ts";
-import { trace, traceWarn } from "./trace.ts";
+import { redactSecrets } from "./secret-patterns.ts";
+import { trace } from "./trace.ts";
 
 /** What every diagnostic says about a fragment the denylist forbids naming. */
 export const WITHHELD_NAME = "a name withheld by the private denylist";
@@ -111,11 +112,29 @@ export const WITHHELD_NAME = "a name withheld by the private denylist";
 export function judge(fragment: string, deny: DenylistRead): string {
   const collapsed = fragment.trim().replace(/\s+/g, " ");
   if (collapsed === "") return WITHHELD_NAME;
-  if (deny.state !== "ok") {
-    if (deny.state !== "absent") return WITHHELD_NAME;
-    return genericCategoryOf(collapsed) ? WITHHELD_NAME : collapsed.slice(0, 120);
+  if (deny.state === "unreadable") return WITHHELD_NAME;
+  if (deny.state === "ok") {
+    // An anchored entry can name one path segment inside a larger git message.
+    // Judge those segments too, not just the whole fragment, or a path such as
+    // /srv/private-project/wt escapes an entry for ^private-project$. Git also
+    // quotes and punctuates segments, so judge the raw, unquoted and trimmed forms.
+    const segments = collapsed
+      .split(/[\s/]+/)
+      .filter((segment) => segment !== "")
+      .flatMap((segment) => [
+        segment,
+        segment.replace(/^["']+|["']+$/g, ""),
+        segment.replace(/^[^A-Za-z0-9_-]+|[^A-Za-z0-9_-]+$/g, ""),
+      ]);
+    if (
+      matchDenylist(deny.entries, collapsed) !== undefined ||
+      segments.some((segment) => matchDenylist(deny.entries, segment) !== undefined)
+    ) {
+      return WITHHELD_NAME;
+    }
   }
-  return matchDenylist(deny.entries, collapsed) ? WITHHELD_NAME : collapsed.slice(0, 120);
+  if (genericCategoryOf(collapsed)) return WITHHELD_NAME;
+  return redactSecrets(collapsed).text.slice(0, 120);
 }
 
 /** The failing read, in the form the refusal and both trace lines share. */
@@ -124,6 +143,8 @@ export interface SourceReadFacts {
   subcommand: string;
   /** That subcommand's flags, as the read passes them: `--verify`. */
   flags: string[];
+  /** The peel suffix used by the read, when the caller supplied one. */
+  peel?: "commit" | "tree";
   /** The push's own verb, as data (`PushScanDeps.pushVerb`) — never a literal here. */
   pushVerb: string;
   /** The source that failed to resolve — the left half of the refspec. */
@@ -197,7 +218,7 @@ export type SourceRead = Exclude<OidRead, { ok: true }> & {
  * excluded from `absent`, nothing else has to be read either. A killed or signalled
  * read is the other answer even if a harness handed back stderr that reads like git's.
  */
-function verdictOf(read: SourceRead, deny: DenylistRead): Verdict {
+function verdictOf(read: SourceRead, deny: DenylistRead, source: string): Verdict {
   const git: OidGitAnswer | undefined = read.git;
   if (read.kind === "refused" || git === undefined) {
     return {
@@ -236,11 +257,15 @@ function verdictOf(read: SourceRead, deny: DenylistRead): Verdict {
   // the false side of this test is the safe one, since "could not be asked" sends the
   // agent to a read that may in fact have been an absent ref.
   const expectedExit = code === 1;
+  const noAnswer = killed || code === null;
+  // Exit 0 always answers on STDOUT, even when a kill shape is also present;
+  // otherwise the accept-predicate evidence would be replaced by empty stderr.
+  const outputText = code === 0 ? stdout : exited || noAnswer ? stderr : stdout;
   return {
     exited,
     code: code === null ? "none" : String(code),
     absent: exited && !killed && expectedExit,
-    noAnswer: killed,
+    noAnswer,
     // THE CAUSE, AND ONLY A CAUSE THE RETRY COULD NOT CLEAR. Two facts decide it,
     // because one read shape cannot carry both: `isExecTimeout(read.cause)` says THIS
     // read was ended by a wall clock, and `retriedAfterTimeout` says it was the
@@ -265,15 +290,39 @@ function verdictOf(read: SourceRead, deny: DenylistRead): Verdict {
     // fact, whatever the retry answered with. Anything the retry did not ask (an
     // overflow, another party's signal) keeps the unaskable sentence it has always had.
     timedOut: read.retriedAfterTimeout === true || (killed && isExecTimeout(read.cause)),
-    output: judge(exited ? stderr : stdout, deny),
-    quoted: (exited ? stderr : stdout) !== "",
+    output: judgeReadText(outputText, deny, source),
+    quoted: outputText !== "",
   };
 }
 
-/** `git <subcommand> <flags> <judged source>`, the read named once, in both renderings. */
+/** `git <subcommand> <flags> <judged revision>`, the read named once in both renderings. */
 function readNamed(facts: SourceReadFacts, source: string): string {
   const flags = facts.flags.join(" ");
-  return `git ${facts.subcommand}${flags === "" ? "" : ` ${flags}`} ${source}`;
+  const revision = facts.peel === undefined ? source : `${source}^{${facts.peel}}`;
+  return `git ${facts.subcommand}${flags === "" ? "" : ` ${flags}`} ${revision}`;
+}
+
+/** Remove the agent's source from an already-judged fragment. */
+function redactSource(fragment: string, source: string): string {
+  const collapsed = source.trim().replace(/\s+/g, " ");
+  return collapsed === "" ? fragment : fragment.split(collapsed).join("[REDACTED]");
+}
+
+/** Judge git's raw output first, then remove any branch name it echoed. */
+function judgeReadText(fragment: string, deny: DenylistRead, source: string): string {
+  const judged = judge(fragment, deny);
+  return judged === WITHHELD_NAME ? judged : redactSource(judged, source);
+}
+
+/** The final answer's exit and output, retained alongside a timeout or kill clause. */
+function answerDetail(v: Verdict): string {
+  if (v.code === "0") {
+    const printed = v.quoted ? v.output : "nothing at all";
+    return `; git exited 0 and printed ${printed}, which is not an object id; there was no non-zero exit`;
+  }
+  if (!v.exited) return "";
+  const said = v.quoted ? `with ${v.output}` : "with no message";
+  return `; git exited ${v.code} ${said}`;
 }
 
 /** The clause that says why the source is not a commit, in git's terms or its absence. */
@@ -283,7 +332,11 @@ function whyClause(facts: SourceReadFacts, read: SourceRead, v: Verdict): string
     // retry module's, because that module owns what a timed-out read may repeat:
     // the cause, and nothing the read printed that a judge or the redactor would
     // have to withhold.
-    return describeTimeout(read.problem, read.git, denyOf(facts));
+    const timeout = redactSource(
+      describeTimeout(read.problem, read.git, denyOf(facts)),
+      facts.source,
+    );
+    return `${timeout}${answerDetail(v)}`;
   }
   if (v.noAnswer) {
     // git was never asked, or what ran was terminated before it could answer — the
@@ -302,7 +355,11 @@ function whyClause(facts: SourceReadFacts, read: SourceRead, v: Verdict): string
     // agent to their git rather than their refspec, and they survive. What is lost is
     // git's wording inside the parentheses, which is the least reliable part of the
     // arm (it quotes a command the agent typed, which they can re-run in one keystroke).
-    return `git could not be asked at all (${judge(read.problem, denyOf(facts))})`;
+    const problem =
+      read.kind === "refused"
+        ? judge(read.problem, denyOf(facts))
+        : judgeReadText(read.problem, denyOf(facts), facts.source);
+    return `git could not be asked at all (${problem})${answerDetail(v)}`;
   }
   if (v.absent) {
     const said = v.quoted ? `saying ${v.output}` : "and said nothing";
@@ -329,47 +386,53 @@ function whyClause(facts: SourceReadFacts, read: SourceRead, v: Verdict): string
  * verb, which is not a command. The verb arrives as data (`PushScanDeps.pushVerb`)
  * and no publish verb is spelled anywhere in either module.
  */
-export function pushRemedy(pushVerb: string): string {
+function pushRemedyClause(pushVerb: string): string {
   const verb = remedyVerb(pushVerb);
   const dryRun = ["--", "dry-run"].join("");
-  return `Check the source with \`git${verb} ${dryRun}\` and \`git log -1 <source>\`, then correct the refspec or run the command from the repository the push publishes from. If this push is genuinely fine, an operator can set ${HYGIENE_ESCAPE_HATCH}=0.`;
+  return `check the source with \`git${verb} ${dryRun}\` and \`git log -1 <source>\`, then correct the refspec or run the command from the repository the push publishes from`;
+}
+
+export function pushRemedy(pushVerb: string): string {
+  const clause = pushRemedyClause(pushVerb);
+  const sentence = `${clause.charAt(0).toUpperCase()}${clause.slice(1)}.`;
+  return `${sentence} If this push is genuinely fine, an operator can set ${HYGIENE_ESCAPE_HATCH}=0.`;
+}
+
+interface SourcePresentation {
+  cwd: string;
+  verdict: Verdict;
+  read: string;
+  diagnostic: string;
+}
+
+/** The judged facts shared by the refusal, debug trace and terminal verdict. */
+function present(facts: SourceReadFacts, read: SourceRead): SourcePresentation {
+  const deny = denyOf(facts);
+  const source = judge(facts.source, deny);
+  const cwd = judge(facts.cwd, deny);
+  const verdict = verdictOf(read, deny, facts.source);
+  const readNamedForFacts = readNamed(facts, source);
+  const stream = verdict.code === "0" ? "stdout" : "stderr";
+  const output = verdict.quoted ? ` ${stream}=${verdict.output}` : "";
+  const noExit = verdict.code === "0" ? " noNonZeroExit=true" : "";
+  const diagnostic = `subcommand=${facts.subcommand} source=${source} cwd=${cwd} exit=${verdict.code}${output}${noExit}`;
+  return { cwd, verdict, read: readNamedForFacts, diagnostic };
+}
+
+/** The judged read detail, for the terminal `traceVerdict` channel. */
+export function pushSourceDiagnostic(facts: SourceReadFacts, read: SourceRead): string {
+  return present(facts, read).diagnostic;
 }
 
 /**
  * The refusal for a push source this scan could not turn into a commit.
  *
- * It opens with `standing`, the sentence this site has refused with since the scan
- * existed, and names the failing read after it: subcommand, source, directory, and
- * on a non-zero exit the code and what git said. Both are required and neither may
- * be bought at the price of the other — a refusal that said only "a push source
- * could not be resolved" is the bare sentence this issue exists to retire, and one
- * that dropped the standing sentence breaks what the field learned to match on. The
- * second sentence takes THE READ as its subject ("The read that failed was git
- * rev-parse …", not "The push source …"), so the two never double a subject.
- *
- * The trace gets the same judged fragments — a gated line at the failing read, and
- * an ungated `traceWarn` on every terminal refusal, because a refusal an operator
- * cannot see is a refusal they cannot debug.
+ * It is one sentence: the standing clause, the failing read and its cause, and
+ * the push-specific remedy. The terminal warning is emitted by the guard's
+ * `traceVerdict`, not here, so a non-terminal scan cannot emit a BLOCKED line.
  */
 export function pushSourceRefusal(facts: SourceReadFacts, read: SourceRead): string {
-  const deny = denyOf(facts);
-  const source = judge(facts.source, deny);
-  const cwd = judge(facts.cwd, deny);
-  const v = verdictOf(read, deny);
-  const read4 = readNamed(facts, source);
-  // The exit the diagnostic reports: git's own code where a process gave one, and
-  // "0" wherever it did not — a read that never ran, and the exit-0-with-no-id arm,
-  // which is the arm whose whole point is that there was no non-zero exit.
-  const exit = v.code === "none" ? "0" : v.code;
-  trace(
-    `public-hygiene: push source read failed — ${read4} (cwd ${cwd}, exit ${exit}${v.exited ? "" : ", no non-zero exit"})`,
-  );
-  traceWarn(
-    `public-hygiene: BLOCKED push source subcommand=${facts.subcommand} source=${source} cwd=${cwd} exit=${exit}`,
-  );
-  return [
-    "Refused: this push could not be checked, and an unchecked push is not a clean one.",
-    `${facts.standing}. The read that failed was ${read4}, run in ${cwd}: ${whyClause(facts, read, v)}.`,
-    pushRemedy(facts.pushVerb),
-  ].join("\n");
+  const presented = present(facts, read);
+  trace(`public-hygiene: push source read failed — ${presented.read} (${presented.diagnostic})`);
+  return `Refused: this push could not be checked because ${facts.standing}; the read that failed was ${presented.read}, run in ${presented.cwd}: ${whyClause(facts, read, presented.verdict)}; ${pushRemedyClause(facts.pushVerb)}; if this push is genuinely fine, an operator can set ${HYGIENE_ESCAPE_HATCH}=0.`;
 }

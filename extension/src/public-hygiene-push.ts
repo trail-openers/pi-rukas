@@ -384,7 +384,14 @@ async function scanRange(
       // `selfRefusal` passes through: a source-resolution problem carries its own
       // refusal (the failing read named, with a push-specific remedy), while the
       // sentences this scan's other reads raise stay clauses for the generic one.
-      problems: [{ location: "push", reason: srcs.problem, selfRefusal: srcs.selfRefusal }],
+      problems: [
+        {
+          location: "push",
+          reason: srcs.problem,
+          selfRefusal: srcs.selfRefusal,
+          detail: srcs.detail,
+        },
+      ],
     };
   }
   if (srcs.commits.length === 0) {

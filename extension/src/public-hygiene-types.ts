@@ -38,6 +38,8 @@ export interface ScanProblem {
   probeWrite?: boolean;
   /** The probed text length, for the trace without carrying the text. */
   textLength?: number;
+  /** A judged diagnostic for an unreadable verdict; never raw command output. */
+  detail?: string;
 }
 
 /** Everything one command contributes. */
