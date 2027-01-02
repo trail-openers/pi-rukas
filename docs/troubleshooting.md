@@ -12,6 +12,16 @@ Symptoms → causes → fixes. Most issues here come from running an older sandb
 
 **Fix:** the read-back accepts the sent text after that control removal, while still refusing truncation, ordinary content changes, and controls inserted into the stored text. Do not retry the comment post: retrying can publish a duplicate.
 
+## Bash command fidelity
+
+### A command ran differently from what the agent wrote
+
+**Symptom:** a bash argument containing a literal backslash-n (or another escape sequence) reaches the shell with different bytes from the command the agent wrote, so a bisect or other reproduction does not match its brief.
+
+**Cause:** the in-repo guard chain does not decode backslash escapes. The removed command-prefix hook only prepended `oo ` and could not produce that rewrite; no in-repo guard site can turn literal backslash-n into slash-n. The remaining suspects are Pi's own bash execution path or an operator extension forwarded into the child, both outside the guard chain.
+
+**Fix:** keep every command-judging hook read-only with respect to `event.input.command`; the review bash timeout's separate `timeout` write is the named exception. Run `bun extension/smoke-tests/test-bash-input-integrity.ts` to check the companion, strict-child and parent hook sets byte-for-byte, then inspect the bash tool path and any forwarded operator extensions. The sweep covers interactive and headless lean trust children, sandbox children, strict children, and interactive/sandbox parents; it does not claim coverage of Pi's executor or operator extensions.
+
 ## Plan timing reports
 
 The interactive plan report keeps the existing `=== TIMINGS ===` phase totals and adds `=== CHILD DURATIONS ===` immediately after them. Each investigation child and each gap-gate round has its own row, including the strict-format retry; cached rows are marked `replayed-from-cache`, and an unreported model is left unnamed rather than defaulted.

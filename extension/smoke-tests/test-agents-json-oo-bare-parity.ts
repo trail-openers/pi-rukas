@@ -3,8 +3,8 @@
  * oo / bare parity for the developer and ops bash permission maps (#1084).
  *
  * Once the prompts stop typing the `oo` prefix (#1083), agents run bare
- * commands. In strict and headless mode the oo rewrite hook is inert, so a
- * bare command resolves against agents.json alone and falls to `"*": "ask"`
+ * commands. In strict and headless mode a bare command resolves against
+ * agents.json alone and falls to `"*": "ask"`
  * (a hard deny in headless mode) unless a bare row grants it.
  *
  * Two directions are checked:

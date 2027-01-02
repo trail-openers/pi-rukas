@@ -347,7 +347,7 @@ else process.env.PI_ENSEMBLE_ROLE = prevRole;
   assert(
     /PI_ENSEMBLE_ROLE === DEVELOPER_ROLE/.test(guard) ||
       /process\.env\.PI_ENSEMBLE_ROLE/.test(guard),
-    "canary: the role comes from PI_ENSEMBLE_ROLE (the same primitive oo-rewrite-guard keys on)",
+    "canary: the role comes from PI_ENSEMBLE_ROLE inside the hook body",
   );
   assert(
     /PI_ENSEMBLE_ALLOW_DEVELOPER_PUSH/.test(guard),

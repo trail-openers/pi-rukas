@@ -29,10 +29,10 @@
  *
  * Only `developer` is refused. `ops` pushes by design (agents.json keeps its
  * rows); PM, explore, the reviewers and adversarial-developer have no push to
- * take away. The role is read INSIDE the hook body, not at registration, for
- * the same reason `oo-rewrite-guard.ts` reads it there: the parent session
- * resolves to `project-manager` (`permission-guard.ts` falls back when
- * `PI_ENSEMBLE_ROLE` is unset) and every other role must stay untouched. It
+ * take away. The role is read INSIDE the hook body, not at registration:
+ * the parent session resolves to `project-manager` (`permission-guard.ts`
+ * falls back to that role when `PI_ENSEMBLE_ROLE` is unset), and every other
+ * role must stay untouched. It
  * also keeps the shared block byte-identical in shape — one list of hooks,
  * each self-scoping, none of them conditional on the process that loads them.
  *

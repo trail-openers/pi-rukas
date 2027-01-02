@@ -7,17 +7,14 @@
  * full pi-rukas extension, which spawn.ts forwarded to children only in
  * strict/headless mode. A trust-mode child got none of them.
  *
- * The companion registers EXACTLY those three (in that order), NOT the #716
- * oo-rewrite guard that the shared block also carries for strict/headless
- * children: activating oo-rewrite inside trust-mode children would be a
- * behaviour change outside #926's scope.
+ * The companion registers the shared command judges without changing bash input.
  *
  * Loads the companion's DEFAULT EXPORT into a fake pi and asserts:
  *
  *   1. Loading with no PI_ENSEMBLE_SUBAGENT_MODE registers THREE tool_call
  *      hooks (destructive-git, issue-creation, merge — the mode-independent
- *      guards, same order as the subagent path's shared block minus the
- *      deliberately-excluded oo-rewrite) and no tools/commands; driving them
+ *      guards, same order as the subagent path's shared block) and no
+ *      tools/commands; driving them
  *      through a stubbed exec refuses `gh pr merge 5 --squash` (no ledger →
  *      refused) and `gh issue create -t x`, and ignores `gh pr view 5`.
  *   2. The destructive-git guard (the refused-example from its own test):
@@ -28,8 +25,8 @@
  *   4. Canary — the EXACT expected set {registerMergeGuard,
  *      registerIssueCreationGuard, registerDestructiveGitGuard} is the
  *      shared block's contents (subagent-guard-guards.ts), the companion
- *      calls that block, and the explicit exclusions {registerPmBashGuard,
- *      registerOoRewriteGuard} are NOT registered by the companion. Fails
+ *      calls that block, and the parent-only registerPmBashGuard is NOT
+ *      registered by the companion. Fails
  *      in both directions.
  *   5. The pre-spawn stat now lives in spawn.ts (spawnSpecialistInner, the
  *      #893 reporter-preflight pattern): the named error format and the
@@ -135,11 +132,8 @@ const stubExec = async (cmd: string): Promise<{ stdout: string }> => {
 //    registerIssueCreationGuard, registerDestructiveGitGuard} is the shared
 //    block's contents (subagent-guard-guards.ts); the companion calls that
 //    block (no direct guard calls, no duplicates), and the explicit
-//    exclusions {registerPmBashGuard, registerOoRewriteGuard} are NOT
-//    registered by the companion — the strict/headless path registers
-//    oo-rewrite in permission-subagent-guard.ts, right after its own shared
-//    block call (pinned in test-oo-rewrite-guard.ts). Fails in both
-//    directions.
+//    exclusion {registerPmBashGuard} is NOT registered by the companion;
+//    it is parent-only. Fails in both directions.
 // ============================================================
 {
   const SRC = path.resolve(import.meta.dirname, "..", "src");
@@ -227,11 +221,11 @@ const stubExec = async (cmd: string): Promise<{ stdout: string }> => {
     strays.length === 0,
     `canary: the shared block registers nothing outside the expected set (unexpected: ${strays.join(", ") || "none"})`,
   );
-  const notInShared = ["registerPmBashGuard", "registerOoRewriteGuard"];
+  const notInShared = ["registerPmBashGuard"];
   for (const name of notInShared) {
     assert(
       !new RegExp(`(^|[^\\w])${name}\\s*\\(pi\\)`).test(shared),
-      `canary: the shared block does NOT register ${name} (oo-rewrite: strict path only; pm-bash: parent-only)`,
+      `canary: the shared block does NOT register ${name} (pm-bash: parent-only)`,
     );
   }
   // The companion never registers the exclusions or the entry points either:

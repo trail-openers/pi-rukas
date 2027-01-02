@@ -4,8 +4,8 @@
  *
  * Fails when a prompt or doctrine source under agents-base/, modules/,
  * manifests/ or pi-prompts/ newly instructs an agent to type an `oo <command>`
- * by hand. The vocabulary is OO_PREFIXES, read from the same export the
- * rewrite hook uses, so the gate cannot drift from the hook's list.
+ * by hand. The vocabulary is owned by this prompt ratchet; no command-rewriting
+ * hook supplies it.
  *
  * Rule: a line is an instruction when it contains `oo ` followed by a complete
  * OO_PREFIXES entry at a word boundary (e.g. `oo cargo test`, `oo bun run build`).
@@ -25,8 +25,23 @@
 
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
-import { OO_PREFIXES } from "../src/oo-rewrite-guard.ts";
 import { CLAUSE_BREAK } from "./lib/driver-verb-classifier.ts";
+
+// Prompt vocabulary is independent of the removed command-rewrite hook.
+const OO_PREFIXES = [
+	"pytest",
+	"cargo test",
+	"cargo clippy",
+	"cargo build",
+	"cargo nextest",
+	"bun test",
+	"bun run build",
+	"npm test",
+	"npm run build",
+	"pnpm test",
+	"yarn test",
+	"go test",
+] as const;
 
 const ROOT = path.resolve(import.meta.dirname, "..", "..");
 const SCAN_DIRS = ["agents-base", "modules", "manifests", "pi-prompts"];
@@ -134,7 +149,7 @@ function walk(dir: string): string[] {
 		bad.length === 0,
 		`oo hygiene canary: fixtures classified correctly${bad.length ? ` (failed: ${bad.join(" | ")})` : ""}`,
 	);
-	assert(OO_PREFIXES.length > 0, "OO_PREFIXES is exported and non-empty");
+	assert(OO_PREFIXES.length > 0, "OO_PREFIXES is non-empty");
 }
 
 for (const dir of SCAN_DIRS) {

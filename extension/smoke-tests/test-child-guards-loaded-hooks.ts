@@ -98,7 +98,7 @@ await withEnv(PIN_CHILD, async () => {
   const n = fake.handlers.tool_call?.length ?? 0;
   check(
     n === 15,
-    `registers exactly 15 tool_call hooks (the mode-independent guards incl. #1105 review-accept, #1113 developer-push, #1666 vipune-write, the Claude auth guard, #2381 broadcast-kill, #1788 public-hygiene, #2140 reviewer-bash-timeout, the #2638 forge-config read guard, the #2797 headless-driver guard and the #2880 shared-git-config write guard, plus the #1655 write fence, #2200 deletion rule and #2616 search rule; oo-rewrite excluded; got ${n})`,
+    `registers exactly 15 tool_call hooks (the mode-independent guards incl. #1105 review-accept, #1113 developer-push, #1666 vipune-write, the Claude auth guard, #2381 broadcast-kill, #1788 public-hygiene, #2140 reviewer-bash-timeout, the #2638 forge-config read guard, the #2797 headless-driver guard and the #2880 shared-git-config write guard, plus the #1655 write fence, #2200 deletion rule and #2616 search rule; got ${n})`,
   );
   // A child with no broker socket gets no tool at all — the tool's registration
   // and its activation share one predicate, so the always-refuses state is not
